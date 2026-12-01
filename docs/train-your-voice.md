@@ -17,7 +17,7 @@ Both paths meet at step 3.
 |---|---|
 | Recordings | `DE-F` and `DE-M` had about 4 hours each (7.9 hours together after the checks). I have not measured how little is enough. Start with at least an hour of clean speech and listen to the result |
 | Graphics card | Training and path B need a CUDA or ROCm build of PyTorch (install it first, from the selector on pytorch.org; `--device cuda` means either). The release was trained on a Radeon RX 6800 with 16 GB. If training runs out of memory, lower `--batch-frames` (default 9000) |
-| Time | The release fine-tune ran 23,000 steps at about 0.72 steps per second, about 9 hours. Preparing and annotating take minutes |
+| Time | The release fine-tune ran 23,000 steps at 0.71 steps per second on average, 9 hours. Preparing and annotating take minutes |
 | Disk | The feature files take about 4 GB per 10 hours of audio; a run folder about 100 MB plus 87 MB per kept checkpoint |
 
 Preparing, annotating, speaking and exporting also run on the CPU; `annotate` and `train` default to the graphics
