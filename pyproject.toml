@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "tiny-voca-de"
-version = "0.1.0"
+version = "0.1.1"
 description = "Small German conversational text-to-speech: two voices, 4.5M parameters, runs on the CPU. Built on tiny-voca."
 readme = "README.md"
 authors = [{ name = "marselnenaj" }, { name = "Muhammed Nazeem (tiny-voca)" }]
@@ -46,6 +46,7 @@ tiny-voca-annotate = "tiny_voca.annotate:main"
 tiny-voca-train = "tiny_voca.train:main"
 tiny-voca-evaluate = "tiny_voca.evaluate:main"
 tiny-voca-speak = "tiny_voca.infer:main"
+tiny-voca-check = "tiny_voca.check:main"
 tiny-voca-inspect = "tiny_voca.inspect:main"
 
 [tool.setuptools.packages.find]

@@ -1,4 +1,4 @@
-# Changed for tiny-voca-de: German sentence splitting and messages, --voice checked against the checkpoint. Original: tiny-voca by n4ze3m (Apache-2.0).
+# Changed for tiny-voca-de: German sentence splitting and messages, --voice checked against the checkpoint, AI-generated audio mark. Original: tiny-voca by n4ze3m (Apache-2.0).
 import argparse
 import os
 from pathlib import Path
@@ -120,7 +120,9 @@ def _voice(model, phones, voice, speed, pitch_shift, seed, pitch_range):
     tokens = torch.tensor([phones.ids], device=device)
     stress = torch.tensor([phones.stress], device=device)
     speaker = torch.tensor([model.config.speakers.index(voice)], device=device)
-    audio, lengths, details = model.synthesize(tokens, stress, torch.tensor([len(phones)], device=device), speaker, speed, pitch_shift, seed, pitch_range)
+    # mark=True: the audio carries the machine-readable AI-generated mark (EU AI Act, Article 50(2)); see watermark.py.
+    audio, lengths, details = model.synthesize(tokens, stress, torch.tensor([len(phones)], device=device), speaker, speed, pitch_shift, seed,
+                                               pitch_range, mark=True)
     if not torch.isfinite(audio).all():
         raise RuntimeError("model produced non-finite audio")
     return audio[0, :int(lengths[0])].cpu(), details
@@ -213,8 +215,13 @@ def main():
         parser.exit(1, f"{_only()}. Nothing in the text could be read, so no file was written.\n")
     wave = limit_peak(raw)
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    # Float samples, never above PEAK: a later conversion to 16-bit does not clip.
-    sf.write(args.output, wave.numpy(), model.config.sample_rate, subtype="FLOAT")
+    # Float samples, never above PEAK: a later conversion to 16-bit does not clip. The file also says in its
+    # metadata that it is AI-generated (the audio itself carries the mark of watermark.py).
+    with sf.SoundFile(args.output, "w", model.config.sample_rate, 1, subtype="FLOAT") as out:
+        if out.format in ("WAV", "WAVEX", "FLAC", "OGG"):
+            out.software = "tiny-voca-de"
+            out.comment = "AI-generated speech (tiny-voca-de). KI-generierte Sprache."
+        out.write(wave.numpy())
     for phones in spoken:
         print(" ".join(phones.symbols))
     loudest = float(raw.abs().max())

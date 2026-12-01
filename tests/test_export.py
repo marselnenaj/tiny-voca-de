@@ -1,3 +1,4 @@
+# Changed for tiny-voca-de: the exported audio carries the AI-generated mark. Original: tiny-voca by n4ze3m (Apache-2.0).
 import tempfile
 import unittest
 from pathlib import Path
@@ -34,7 +35,7 @@ class ExportTest(unittest.TestCase):
         tokens, stress = utterance()
         for voice in (0, 1):
             reference, lengths, details = model.synthesize(tokens, stress, torch.tensor([tokens.shape[1]]), torch.tensor([voice]),
-                                                           speed=1.25, pitch_shift=0.1, pitch_range=1.3)
+                                                           speed=1.25, pitch_shift=0.1, pitch_range=1.3, mark=True)
             noise = torch.randn(int(lengths[0]), generator=torch.Generator().manual_seed(0))[None]
             one = lambda value: torch.tensor([value])
             with torch.no_grad():
@@ -54,7 +55,7 @@ class ExportTest(unittest.TestCase):
             session = ort.InferenceSession(str(path), providers=["CPUExecutionProvider"])
             for length in (5, 40):
                 tokens, stress = utterance(length)
-                reference, lengths, _ = model.synthesize(tokens, stress, torch.tensor([length]), torch.tensor([1]))
+                reference, lengths, _ = model.synthesize(tokens, stress, torch.tensor([length]), torch.tensor([1]), mark=True)
                 noise = np.zeros((1, model.config.hop * model.config.max_frames), dtype=np.float32)
                 noise[0, :int(lengths[0])] = torch.randn(int(lengths[0]), generator=torch.Generator().manual_seed(0)).numpy()
                 one = lambda value: np.array([value], dtype=np.float32)

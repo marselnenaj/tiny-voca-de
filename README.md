@@ -29,7 +29,7 @@ Listen: [comparison video](https://github.com/marselnenaj/tiny-voca-de/releases/
 git clone https://github.com/marselnenaj/tiny-voca-de.git
 cd tiny-voca-de
 pip install -e .
-gh release download v0.1.0 --dir weights --pattern 'tiny-voca-de.*'   # or get the files from the Releases page
+gh release download v0.1.1 --dir weights --pattern 'tiny-voca-de.*'   # or get the files from the Releases page
 
 tiny-voca-speak --checkpoint weights/tiny-voca-de.pt --voice DE-F \
   --text "Alles klar, ich mache die Schrift etwas größer. Gefällt dir das so?" --output hallo.wav
@@ -219,6 +219,24 @@ TINY_VOCA_FRONTEND=espeak PYTHONPATH=src:tests python -m unittest discover -s te
 `tests/test_german.py` covers the German text rules and both eSpeak NG back ends. The other tests come from
 tiny-voca and cover the model, training and export.
 
+## Marked as AI-generated
+
+Every audio tiny-voca-de makes carries an inaudible, machine-readable mark, as far as technically feasible under
+Article 50(2) of the EU AI Act. The vocoder adds a fixed pattern at 2 to 8 kHz, shaped by the speech's own spectrum
+and 22 dB below it, so it is quiet where the voice is quiet and absent in pauses. It costs no measurable speed. The
+command line tool also writes "AI-generated speech" into the file's metadata.
+
+Check a file:
+
+```bash
+tiny-voca-check speech.wav        # or: python -m tiny_voca.check speech.wav
+```
+
+Measured with `scripts/check_watermark.py`: all 74 clips of 0.5 to 7 seconds found, 73 of 74 after MP3 at
+64 kbit/s, and no false alarm in 1,440 clips without the mark (Thorsten-Voice, HUI, Qwen3-TTS, Piper, apptor and
+the unmarked first release). The pattern is public. The mark makes the origin checkable; it is not built to resist
+deliberate removal. Please do not use the voices to pass as a real person.
+
 ## Limits
 
 - German only. English words get a German pronunciation.
@@ -235,6 +253,15 @@ tiny-voca and cover the model, training and export.
 - [Fraunhofer-IEM/tiny-voca-de-en](https://huggingface.co/Fraunhofer-IEM/tiny-voca-de-en) speaks German and
   English with 4 or 32 designed voices per language. It is not in the comparison because it needs its own text
   pipeline.
+
+## Support
+
+tiny-voca-de is free and stays free. If it is useful to you, you can support my work on it through
+[GitHub Sponsors](https://github.com/sponsors/marselnenaj). It pays for the electricity of the training nights and
+for time on the next version. A star on the repository helps others find it too.
+
+tiny-voca-de builds on n4ze3m's [tiny-voca](https://github.com/n4ze3m/tiny-voca), which you can support on
+[Ko-fi](https://ko-fi.com/n4ze3m).
 
 ## Licence and credits
 

@@ -1,3 +1,4 @@
+# Changed for tiny-voca-de: optional AI-generated audio mark in the noise branch (mark=True). Original: tiny-voca by n4ze3m (Apache-2.0).
 """tiny-voca v2: feed-forward transformer with a pitch-driven source-filter head.
 
 All weights start random. Tensor conventions: hidden [B,T,C], frame features
@@ -22,6 +23,7 @@ from torch import nn
 from torch.nn import functional as F
 from .config import Config
 from .text import PHONE_IDS, SYMBOL_TO_ID, VOWELS
+from . import watermark
 
 
 class UtteranceTooLong(ValueError):
@@ -143,12 +145,15 @@ def pulse_train(f0, sample_rate, hop, limit=0.47, phase=None):
     return (wave * torch.sqrt(2.0 / harmonics)).float()
 
 
-def filtered(source, response, fft, hop, window):
-    """Time-varying filtering: response [B, frames, bins] multiplies the STFT."""
+def filtered(source, response, fft, hop, window, extra=None):
+    """Time-varying filtering: response [B, frames, bins] multiplies the STFT; ``extra`` (same shape) is added after."""
     spectrum = torch.stft(source, fft, hop, window=window, center=True, pad_mode="constant", return_complex=True)
     if spectrum.shape[-1] != response.shape[1]:
         raise ValueError("filter frames do not match the source")
-    return torch.istft(spectrum * response.transpose(1, 2), fft, hop, window=window, center=True, length=source.shape[-1])
+    spectrum = spectrum * response.transpose(1, 2)
+    if extra is not None:
+        spectrum = spectrum + extra.transpose(1, 2)
+    return torch.istft(spectrum, fft, hop, window=window, center=True, length=source.shape[-1])
 
 
 def cepstrum_response(causal, anticausal, fft):
@@ -199,12 +204,13 @@ class SourceFilter(nn.Module):
         return torch.minimum(sub, (steps * lengths - 1).clamp_min(0)[:, None])
 
     @staticmethod
-    def _shape(source, response, fft, hop, window):
+    def _shape(source, response, fft, hop, window, extra=None):
         # Half a window of trailing zeros: the frames around an utterance's end are
         # then the same whether it stands alone or is padded inside a batch.
-        return filtered(F.pad(source, (0, fft // 2)), response, fft, hop, window)[:, :source.shape[-1]]
+        return filtered(F.pad(source, (0, fft // 2)), response, fft, hop, window, extra)[:, :source.shape[-1]]
 
-    def forward(self, hidden, f0, lengths, noise=None, phase=None):
+    def forward(self, hidden, f0, lengths, noise=None, phase=None, mark=False):
+        """``mark``: add the AI-generated mark of ``watermark`` to the noise branch (inference only)."""
         c = self.config
         frames = hidden.shape[1]
         samples = frames * c.hop
@@ -233,8 +239,12 @@ class SourceFilter(nn.Module):
             pulses = pulse_train(f0, c.sample_rate, c.hop, c.harmonic_limit, phase) * audible
             if noise is None:
                 noise = torch.randn(hidden.shape[0], samples, device=hidden.device)
+            extra = None
+            if mark:
+                table = watermark.pattern_spectrum(c.noise_fft, c.noise_hop, self.noise_window)
+                extra = watermark.mark_spectrum(noise_response, harmonic_response, table)
             wave = (self._shape(pulses, harmonic_response, c.synth_fft, c.synth_hop, self.synth_window)
-                    + self._shape(noise * audible, noise_response, c.noise_fft, c.noise_hop, self.noise_window))
+                    + self._shape(noise * audible, noise_response, c.noise_fft, c.noise_hop, self.noise_window, extra))
             return wave * audible
 
 
@@ -348,7 +358,7 @@ class TinyVoca(nn.Module):
 
     @torch.inference_mode()
     def synthesize(self, tokens, stress, lengths, speakers, speed=1.0, pitch_shift=0.0, seed=0, pitch_range=1.0, pitch_jitter=0.0,
-                   voiced_vowels=True):
+                   voiced_vowels=True, mark=False):
         """Free-running synthesis: predicted durations, pitch, voicing and energy."""
         if not math.isfinite(speed) or not 0.25 <= speed <= 4 or not math.isfinite(pitch_shift) or not 0 <= pitch_range <= 3:
             raise ValueError("speed must be between 0.25 and 4, pitch_shift finite and pitch_range between 0 and 3")
@@ -375,5 +385,5 @@ class TinyVoca(nn.Module):
         pitch = prosody[..., 0] + pitch_shift
         if pitch_jitter > 0:
             pitch = pitch + self.pitch_wobble(pitch.shape, pitch_jitter, seed, pitch.device)
-        wave = self.vocoder(acoustic, self.frequency(pitch), frame_lengths, noise=noise.to(hidden.device))
+        wave = self.vocoder(acoustic, self.frequency(pitch), frame_lengths, noise=noise.to(hidden.device), mark=mark)
         return wave, frame_lengths * self.config.hop, {"durations": durations, "prosody": prosody, "frame_mask": frame_mask}

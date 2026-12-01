@@ -1,4 +1,4 @@
-# Changed for tiny-voca-de: a faster ONNX graph and optional int8 layers. Original: tiny-voca by n4ze3m (Apache-2.0).
+# Changed for tiny-voca-de: a faster ONNX graph, optional int8 layers and the AI-generated audio mark. Original: tiny-voca by n4ze3m (Apache-2.0).
 """ONNX export of free-running synthesis.
 
     python -m tiny_voca.export --checkpoint inference.pt --output tiny-voca.onnx
@@ -19,7 +19,9 @@ search, and
   [T, channels] states (each linear layer is one Gemm), with the rotary
   rotation on two contiguous halves (``_fold_stack``);
 - the filter responses are transformed once per frame and looked up per
-  sub-frame.
+  sub-frame;
+- the audio carries the machine-readable AI-generated mark of
+  ``tiny_voca.watermark``, as the PyTorch inference does.
 
 ``--int8`` additionally stores the linear layers of the acoustic stack (or of
 all stacks) with 8-bit weights. That is faster and smaller but not the same
@@ -50,6 +52,7 @@ import torch.nn.functional as F
 from .infer import load_model, match_frontend
 from .model import rotary_table
 from .text import SYMBOLS, frontend_fingerprint, frontend_identity
+from . import watermark
 
 INPUTS = ("tokens", "stress", "voice", "speed", "pitch_shift", "pitch_range")
 OUTPUTS = ("audio", "durations")
@@ -129,6 +132,15 @@ class Exportable(nn.Module):
             self.register_buffer(f"{name}_weighted", weighted, persistent=False)
             self.register_buffer(f"{name}_edge", edge, persistent=False)
         self.register_buffer("ramp", torch.arange(c.hop, dtype=torch.float32) / c.hop, persistent=False)
+        # The AI-generated mark (watermark.py): the pattern's spectrum on the noise grid, in the graph's bin order,
+        # scaled to its level; and for every noise bin the column of the harmonic bin at the same frequency.
+        noise_order, harmonic_order = torch.cat(_bin_groups(c.noise_fft)), torch.cat(_bin_groups(c.synth_fft))
+        table = watermark.pattern_spectrum(c.noise_fft, c.noise_hop, v.noise_window)[:, noise_order] * 10 ** (watermark.LEVEL_DB / 20)
+        self.register_buffer("mark_real", table.real.contiguous(), persistent=False)
+        self.register_buffer("mark_imaginary", table.imag.contiguous(), persistent=False)
+        position = torch.empty_like(harmonic_order)
+        position[harmonic_order] = torch.arange(len(harmonic_order))
+        self.register_buffer("mark_columns", position[2 * noise_order], persistent=False)
         self.phase_steps = 1 << 24
         # Lifters (and the one half of the harmonic interpolation) folded into the heads.
         # The gain is added to cepstral coefficient 0, whose transform is all ones.
@@ -139,7 +151,7 @@ class Exportable(nn.Module):
         for name in ("encoder", "prosody_stack", "acoustic_stack"):
             self._fold_stack(name, getattr(model, name))
 
-    def _filter(self, source, real, imaginary, name, hop):
+    def _filter(self, source, real, imaginary, name, hop, extra=None):
         """Multiply the STFT of ``source`` [1, samples] by a response given as
         real and imaginary parts [frames, bins] (bins in ``_bin_groups`` order),
         and resynthesize. Window length is four hops, see ``_transform_matrices``."""
@@ -152,8 +164,10 @@ class Exportable(nn.Module):
         halves = [group.split(group.shape[1] // 2, dim=1) for group in groups]
         s_real, s_imaginary = torch.cat([half[0] for half in halves], dim=1), torch.cat([half[1] for half in halves], dim=1)
         sizes = [group.shape[1] // 2 for group in groups]
-        p_real = (s_real * real - s_imaginary * imaginary).split(sizes, dim=1)
-        p_imaginary = (s_real * imaginary + s_imaginary * real).split(sizes, dim=1)
+        p_real, p_imaginary = s_real * real - s_imaginary * imaginary, s_real * imaginary + s_imaginary * real
+        if extra is not None:
+            p_real, p_imaginary = p_real + extra[0], p_imaginary + extra[1]
+        p_real, p_imaginary = p_real.split(sizes, dim=1), p_imaginary.split(sizes, dim=1)
         z0, z2, z13 = (torch.cat((p_real[group], p_imaginary[group]), dim=1) @ getattr(self, f"{name}_synthesis_{group}") for group in range(3))
         z1_real, z1_imaginary = z13.split(hop, dim=1)
         even, odd = z0 + z2, z0 - z2
@@ -217,13 +231,19 @@ class Exportable(nn.Module):
         log_magnitude, angle = n[:, :c.noise_cep] @ self.noise_real, n[:, :c.noise_cep] @ self.noise_imaginary
         magnitude = torch.exp((log_magnitude.index_select(0, here) + gain).clamp(-14, 6))
         noise_real, noise_imaginary = magnitude * torch.cos(angle).index_select(0, here), magnitude * torch.sin(angle).index_select(0, here)
+        # The mark: the pattern spectrum times the speech envelope (both responses), added after the noise filter.
+        frames = torch.arange(noise_real.shape[0], device=hidden.device)
+        harmonic_power = (harmonic_real ** 2 + harmonic_imaginary ** 2).index_select(0, torch.div(frames, 2, rounding_mode="floor"))
+        envelope = torch.sqrt(noise_real ** 2 + noise_imaginary ** 2 + harmonic_power.index_select(1, self.mark_columns))
+        rows = torch.remainder(frames, self.mark_real.shape[0])
+        mark = (envelope * self.mark_real.index_select(0, rows), envelope * self.mark_imaginary.index_select(0, rows))
         pulses = self._pulses(f0)
         if noise is None:
             noise = torch.randn_like(pulses)
         else:
             noise = noise.index_select(1, torch.arange(c.hop * total, device=hidden.device))
         return (self._filter(pulses, harmonic_real, harmonic_imaginary, "synth", c.synth_hop)
-                + self._filter(noise, noise_real, noise_imaginary, "noise", c.noise_hop))
+                + self._filter(noise, noise_real, noise_imaginary, "noise", c.noise_hop, mark))
 
     def _fold_stack(self, name, stack):
         """Constants for ``_stack``: per block the query/key/value projection with
