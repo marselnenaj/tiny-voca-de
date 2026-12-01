@@ -76,6 +76,11 @@ class RecordingsFolderTests(unittest.TestCase):
             (root / "ben" / "wavs" / "ben007.wav").unlink()
             with self.assertRaisesRegex(SystemExit, "no audio for 'ben007'"):
                 list(prepare.folder_rows(root / "ben", "BEN"))
+            # Sentences that the synthetic set already put into a split keep it.
+            fixed = {prepare.sentence_key("Das ist Satz Nummer 5."): "test", prepare.sentence_key("Das ist Satz Nummer 6."): "train"}
+            pinned = {row["text"]: split for row, split in prepare.folder_splits(rows, fixed)}
+            self.assertEqual(pinned["Das ist Satz Nummer 5."], "test")
+            self.assertEqual(pinned["Das ist Satz Nummer 6."], "train")
             with self.assertRaisesRegex(SystemExit, "at least 20"):
                 list(prepare.folder_splits(rows[:10]))
 

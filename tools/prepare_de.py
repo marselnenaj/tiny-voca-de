@@ -121,21 +121,27 @@ def folder_rows(folder, speaker):
                "provenance": {"origin": f"recordings: {folder.name}", "source_license": "own recordings", "source_id": name}}
 
 
-def folder_splits(rows):
-    """Split by sentence across all folders: the same text lands in the same split for every voice."""
-    texts = sorted({hashlib.sha256(re.sub(r"\s+", " ", row["text"]).strip().lower().encode()).hexdigest() for row in rows})
+def sentence_key(text):
+    return hashlib.sha256(re.sub(r"\s+", " ", text).strip().lower().encode()).hexdigest()
+
+
+def folder_splits(rows, fixed=None):
+    """Split by sentence across all folders: the same text lands in the same split for every voice. ``fixed`` maps
+    sentence keys to splits that are already decided (the synthetic set's), so a recorded sentence follows them."""
+    fixed = fixed or {}
+    texts = sorted({sentence_key(row["text"]) for row in rows})
     if len(texts) < 20:
         raise SystemExit(f"only {len(texts)} different sentences in the folders; at least 20 are needed (a few hundred to train)")
-    order = {}
+    order = {key: fixed[key] for key in texts if key in fixed}
+    free = [key for key in texts if key not in fixed]
     position = 0
     for split, (share, cap) in FOLDER_SPLITS.items():
-        count = min(cap, max(2, round(share * len(texts))))
-        for key in texts[position:position + count]:
+        count = max(0, min(cap, max(2, round(share * len(texts)))) - sum(value == split for value in order.values()))
+        for key in free[position:position + count]:
             order[key] = split
         position += count
     for row in rows:
-        key = hashlib.sha256(re.sub(r"\s+", " ", row["text"]).strip().lower().encode()).hexdigest()
-        yield row, order.get(key, "train")
+        yield row, order.get(sentence_key(row["text"]), "train")
 
 
 _zip_cache = {}
@@ -248,7 +254,8 @@ def main():
                              f"({', '.join(c.speakers)})")
         folder_voices += list(folder_rows(folder, voice))
     if folder_voices:
-        jobs += [(row, split, str(args.output), c.to_dict()) for row, split in folder_splits(folder_voices)]
+        fixed = {sentence_key(row["text"]): split for row, split, _, _ in jobs}   # --synth rows keep their splits
+        jobs += [(row, split, str(args.output), c.to_dict()) for row, split in folder_splits(folder_voices, fixed)]
     if not jobs and not rows:
         parser.error("nothing to prepare: give --folder, --synth, --thorsten or --hui")
     for group in rows:
