@@ -37,6 +37,8 @@ own = ["dizione @ git+https://github.com/n4ze3m/dizione"]
 prepare = ["librosa>=0.10.2,<1", "pyarrow>=15", "huggingface-hub>=0.34,<2"]
 # Annotation only: the pretrained phoneme recogniser used for forced alignment.
 annotate = ["transformers>=4.40,<5", "torchaudio>=2.1,<3", "scipy>=1.10,<2", "huggingface-hub>=0.34,<2"]
+# Designing a voice and recording the training set with it (voice-design/probe.py, generate.py); needs a GPU.
+voice = ["qwen-tts>=0.1.1,<0.2", "faster-whisper>=1.0,<2", "jiwer>=3,<5", "scipy>=1.10,<2"]
 # Evaluation only: ASR scoring and comparison with recordings.
 evaluate = ["faster-whisper>=1.0,<2", "jiwer>=3,<5", "librosa>=0.10.2,<1", "scipy>=1.10,<2"]
 

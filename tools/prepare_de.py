@@ -1,15 +1,23 @@
-"""Parallel acoustic preparation for the German corpora (same output format as
-``tiny_voca.prepare``): Thorsten-Voice 2022.10 (HF parquet) and one HUI speaker
-(zip from opendata.iisys.de).
+"""Parallel acoustic preparation for German speech (same output format as
+``tiny_voca.prepare``): your own recordings (--folder), the synthetic set from
+voice-design/generate.py (--synth), Thorsten-Voice 2022.10 (HF parquet) and one
+HUI speaker (zip from opendata.iisys.de).
 
 Per clip: decode, mono, resample to 24 kHz (soxr high quality), trim leading and
 trailing silence to 0.15 s, normalise loudness to -20 dBFS RMS with the peak
 held below -1 dBFS, filter (1-16 s, speech rate, clipping, empty text), then the
 upstream ``extract`` (log-mel, pYIN pitch, energy).
 
-    python tools/prepare_de.py --output data/features --workers 28 \
+    python tools/prepare_de.py --config configs/de/train.json --output data/features --workers 28 \
         --thorsten data/raw/thorsten-2022.10 --hui data/raw/hui-hokuspokus/Hokuspokus_Clean.zip \
         --hui-hours 16
+    python tools/prepare_de.py --config my-voice.json --output data/features --folder ANNA=recordings/anna
+
+A --folder holds ``metadata.csv`` in the LJSpeech layout, one clip per line: ``name|text`` (a third column, the
+normalized text, is used instead when present), with the audio as ``wavs/<name>.wav`` or ``<name>.<wav|flac|ogg|mp3>``
+next to it. Write the text as it is spoken: "zwölf Uhr", not "12:00". The voice name must be in the configuration's
+``speakers``. Folder clips are split into train, validation and test by sentence, across all folders, so the same
+sentence read by two voices never sits on both sides.
 """
 
 import argparse
@@ -28,6 +36,8 @@ import numpy as np
 import soundfile as sf
 
 SPLIT_SIZES = {"validation": 120, "test": 80}   # per speaker
+FOLDER_SPLITS = {"validation": (0.04, 120), "test": (0.03, 80)}   # share of the folder sentences, at most this many, at least 2
+AUDIO_SUFFIXES = (".wav", ".flac", ".ogg", ".mp3")
 MIN_SECONDS, MAX_SECONDS = 1.0, 20.0
 TARGET_RMS_DB, PEAK_DB = -20.0, -1.0
 # pYIN pitch resolution in semitones. Upstream uses librosa's default 0.1; its dense
@@ -86,6 +96,46 @@ def synth_rows(root):
                "provenance": {"origin": "synthetic: " + r["origin"], "teacher_model": r["teacher_model"],
                               "reference_audio": r["reference_audio"], "source_license": r["source_license"],
                               "source_url": r["source_url"], "source_id": r["text_id"], "category": r["category"]}}
+
+
+def folder_rows(folder, speaker):
+    """Clips of one voice from an LJSpeech-style folder (metadata.csv + audio)."""
+    folder = Path(folder)
+    metadata = folder / "metadata.csv"
+    if not metadata.is_file():
+        raise SystemExit(f"{metadata} is missing: one line per clip, name|text")
+    for number, line in enumerate(metadata.read_text(encoding="utf-8-sig").splitlines(), 1):
+        if not line.strip():
+            continue
+        parts = [part.strip() for part in line.split("|")]
+        if len(parts) < 2 or not parts[0] or not parts[-1]:
+            raise SystemExit(f"{metadata}:{number}: expected name|text, got {line!r}")
+        name, text = parts[0], parts[2] if len(parts) > 2 and parts[2] else parts[1]
+        stem = name[:-len(Path(name).suffix)] if Path(name).suffix.lower() in AUDIO_SUFFIXES else name
+        candidates = [folder / name, folder / "wavs" / name] + [base / (stem + suffix) for base in (folder / "wavs", folder)
+                                                                  for suffix in AUDIO_SUFFIXES]
+        audio = next((path for path in candidates if path.is_file()), None)
+        if audio is None:
+            raise SystemExit(f"{metadata}:{number}: no audio for {name!r} (looked for wavs/{stem}.wav and {stem}.<wav|flac|ogg|mp3>)")
+        yield {"id": f"{speaker}-{stem}", "text": text, "speaker": speaker, "file": str(audio),
+               "provenance": {"origin": f"recordings: {folder.name}", "source_license": "own recordings", "source_id": name}}
+
+
+def folder_splits(rows):
+    """Split by sentence across all folders: the same text lands in the same split for every voice."""
+    texts = sorted({hashlib.sha256(re.sub(r"\s+", " ", row["text"]).strip().lower().encode()).hexdigest() for row in rows})
+    if len(texts) < 20:
+        raise SystemExit(f"only {len(texts)} different sentences in the folders; at least 20 are needed (a few hundred to train)")
+    order = {}
+    position = 0
+    for split, (share, cap) in FOLDER_SPLITS.items():
+        count = min(cap, max(2, round(share * len(texts))))
+        for key in texts[position:position + count]:
+            order[key] = split
+        position += count
+    for row in rows:
+        key = hashlib.sha256(re.sub(r"\s+", " ", row["text"]).strip().lower().encode()).hexdigest()
+        yield row, order.get(key, "train")
 
 
 _zip_cache = {}
@@ -148,7 +198,7 @@ def work(job):
         if not MIN_FRAMES <= frames <= c.max_frames:
             raise ValueError("frames outside admission limits")
         sample = extract(wave, c)
-        sample.update(speaker=c.speakers.index(row["speaker"]))
+        sample.update(speaker=c.speakers.index(row["speaker"]))   # informative only: training maps voices by name
         name = hashlib.sha256(row["id"].encode()).hexdigest() + ".pt"
         target = Path(output) / split / name
         torch.save(sample, str(target) + ".tmp")
@@ -169,6 +219,8 @@ def main():
     parser.add_argument("--hui", type=Path)
     parser.add_argument("--hui-hours", type=float, default=16)
     parser.add_argument("--synth", type=Path, help="Root of the synthetic set (manifest.jsonl, audio/); keeps its splits")
+    parser.add_argument("--folder", action="append", default=[], metavar="VOICE=DIR",
+                        help="Recordings of one voice: DIR/metadata.csv (name|text) and the audio. Repeatable")
     parser.add_argument("--workers", type=int, default=os.cpu_count())
     parser.add_argument("--limit", type=int, help="Rows per speaker (smoke test)")
     args = parser.parse_args()
@@ -176,15 +228,29 @@ def main():
     torch.set_num_threads(1)
     from tiny_voca.config import Config
     c = Config.from_dict(json.loads(args.config.read_text()))
-    f_name, m_name = c.speakers
     rows = []
-    if args.hui:
-        rows.append(list(hui_rows(args.hui, f_name, args.hui_hours)))
-    if args.thorsten:
-        rows.append(list(thorsten_rows(args.thorsten, m_name)))
+    if args.hui or args.thorsten:
+        if len(c.speakers) < 2:
+            raise SystemExit("--hui and --thorsten fill the first two voices of the configuration")
+        f_name, m_name = c.speakers[:2]
+        if args.hui:
+            rows.append(list(hui_rows(args.hui, f_name, args.hui_hours)))
+        if args.thorsten:
+            rows.append(list(thorsten_rows(args.thorsten, m_name)))
     jobs = []
     if args.synth:
         jobs += [(row, row["split"], str(args.output), c.to_dict()) for row in synth_rows(args.synth)]
+    folder_voices = []
+    for pair in args.folder:
+        voice, _, folder = pair.partition("=")
+        if not folder or voice not in c.speakers:
+            raise SystemExit(f"--folder {pair!r}: expected VOICE=DIR with VOICE one of the configuration's speakers "
+                             f"({', '.join(c.speakers)})")
+        folder_voices += list(folder_rows(folder, voice))
+    if folder_voices:
+        jobs += [(row, split, str(args.output), c.to_dict()) for row, split in folder_splits(folder_voices)]
+    if not jobs and not rows:
+        parser.error("nothing to prepare: give --folder, --synth, --thorsten or --hui")
     for group in rows:
         random.Random(11).shuffle(group)
         if args.limit:

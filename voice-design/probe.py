@@ -1,18 +1,19 @@
-"""First probe for the synthetic German set: a few designed voice candidates, each reading the same lines.
+"""Design voice candidates with Qwen3-TTS VoiceDesign: each one reads the same five lines.
 
 Voices are designed from descriptions of qualities only (no real person, no existing product voice).
-Usage: python voice-design/probe.py [voice ...]   Output: voice-design/probe-out/<voice>-<n>.wav and index.txt with the texts.
+    python voice-design/probe.py                      # the four candidates below
+    python voice-design/probe.py f-dry m-warm         # some of them
+    python voice-design/probe.py --voice anna "A woman in her forties with a low, calm voice, ..."
+Output: voice-design/probe-out/<voice>-<n>.wav and index.txt with the texts. Listen, keep the take you like best
+as the voice's reference clip and pass it to generate.py (--voices-file).
 """
-import sys
+import argparse
 import time
 from pathlib import Path
 
 import soundfile as sf
 import torch
 from qwen_tts import Qwen3TTSModel
-
-OUT = Path("voice-design/probe-out")
-OUT.mkdir(parents=True, exist_ok=True)
 
 VOICES = {
     "f-warm": "A woman in her early thirties speaking natural, relaxed conversational German. Warm, bright, "
@@ -37,7 +38,19 @@ LINES = [
     "Moment, ich schau kurz nach. Ah, da ist es ja.",
 ]
 
-only = sys.argv[1:] or list(VOICES)
+parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+parser.add_argument("names", nargs="*", help="Built-in candidates to run (default: all, unless --voice is given)")
+parser.add_argument("--voice", nargs=2, action="append", default=[], metavar=("NAME", "DESCRIPTION"),
+                    help="Your own candidate, described in English by its qualities. Repeatable")
+parser.add_argument("--out", type=Path, default=Path("voice-design/probe-out"))
+args = parser.parse_args()
+VOICES.update(dict(args.voice))
+only = args.names or ([name for name, _ in args.voice] if args.voice else list(VOICES))
+unknown = set(only) - set(VOICES)
+if unknown:
+    parser.error(f"unknown voices {sorted(unknown)}; known: {', '.join(VOICES)}")
+OUT = args.out
+OUT.mkdir(parents=True, exist_ok=True)
 model = Qwen3TTSModel.from_pretrained("Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign", device_map="cuda:0",
                                       dtype=torch.bfloat16, attn_implementation="sdpa")
 with open(OUT / "index.txt", "w") as index:

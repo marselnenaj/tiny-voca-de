@@ -191,23 +191,47 @@ Licence note: eSpeak NG is GPL-3.0. By default its library is loaded into the Py
 `espeakng-loader`, a dependency of this package. If eSpeak NG has to stay a separate program for you, use
 `TINY_VOCA_ESPEAK=wasm`. Then it runs in Node.js, and only text goes in and phonemes come out.
 
-## Train it yourself
+## Train your own voice
+
+Your own recordings, or a voice you design from a description: [docs/train-your-voice.md](docs/train-your-voice.md)
+walks through it step by step. It fine-tunes the released model, so the new voice starts with everything the
+release already knows about German. The short version:
+
+```bash
+pip install -e '.[prepare,annotate,onnx]' && npm install
+export TINY_VOCA_ESPEAK=wasm
+gh release download v0.1.1 --dir weights --pattern 'tiny-voca-de-train.pt'
+# voices/anna-config.json: configs/de/train.json with "speakers": ["ANNA"]
+# recordings/anna: metadata.csv (name|text) and wavs/<name>.wav
+python tools/prepare_de.py --config voices/anna-config.json --output data/anna-features --folder ANNA=recordings/anna
+python -m tiny_voca.annotate --config voices/anna-config.json --features data/anna-features \
+  --output data/anna-annotations --dataset-revision anna-1
+python -m tiny_voca.train --config voices/anna-config.json --train data/anna-annotations/train.jsonl \
+  --validation data/anna-annotations/validation.jsonl --output runs/anna \
+  --init-from weights/tiny-voca-de-train.pt --new-data --voice-init ANNA=DE-F --steps 127333 --max-seconds 86400
+tiny-voca-speak --checkpoint runs/anna/inference.pt --voice ANNA --text "Hallo, ich bin Anna." --output anna.wav
+```
+
+The fine-tune of the release took about 9 hours on a Radeon RX 6800. Working on this repository with a coding
+agent? [AGENTS.md](AGENTS.md) has the map, the commands and the rules that are easy to break.
+
+### Reproduce the release
 
 ```bash
 pip install -e '.[prepare,annotate]'
 npm install                                   # the eSpeak NG build the model was trained on
 export TINY_VOCA_FRONTEND=de TINY_VOCA_ESPEAK=wasm
-python tools/prepare_de.py --config configs/de/prepare.json --output features \
+python tools/prepare_de.py --config configs/de/train.json --output features \
   --thorsten <TV-2022.10-Neutral parquet dir> --hui <Hokuspokus_Clean.zip>      # stage 1
 # stage 2: --synth data/synth instead of --thorsten/--hui
-python -m tiny_voca.annotate --features features --output annotations --dataset-revision de
+python -m tiny_voca.annotate --config configs/de/train.json --features features --output annotations --dataset-revision de
 python -m tiny_voca.train --config configs/de/train.json \
   --train annotations/train.jsonl --validation annotations/validation.jsonl --output runs/de
-# later, on new data:  --init-from runs/de/last.pt --new-data
+# stage 2, on the new annotations:  --init-from runs/de/last.pt --new-data --steps 104333
 ```
 
 The sentences are in [`voice-design/scripts.jsonl`](voice-design/scripts.jsonl). The recordings need
-Qwen3-TTS (`pip install qwen-tts`) and a GPU: `python voice-design/generate.py --root data/synth`. If it stops,
+Qwen3-TTS (`pip install -e '.[voice]'`) and a GPU: `python voice-design/generate.py --root data/synth`. If it stops,
 run it again; it continues where it left off and exits with code 10 when all clips are done.
 
 ## Tests
@@ -240,7 +264,8 @@ deliberate removal. Please do not use the voices to pass as a real person.
 ## Limits
 
 - German only. English words get a German pronunciation.
-- Two fixed voices. No voice cloning and no emotion control.
+- Two voices ship. A new voice needs recordings and a fine-tune (see
+  [Train your own voice](#train-your-own-voice)); there is no instant cloning from a short clip and no emotion control.
 - The small built-in waveform generator can add a light buzz to some sentences.
 - No streaming yet.
 

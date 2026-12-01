@@ -10,6 +10,10 @@ One run is one stage: it stops after --stage-minutes (or on <root>/STOP) and exi
 graphics memory is handed back; run it again to continue. Exit code 0 = stage done, more to do;
 10 = everything generated. Resumable through <root>/state.sqlite.
 Output: <root>/audio/<id>.flac, <root>/manifest.jsonl (accepted), <root>/review.jsonl, progress.json.
+
+Your own voice: pick a take from probe.py and describe it in a JSON file, then pass --voices-file:
+    {"ANNA": {"reference": "anna-3.wav", "text": "the exact words spoken in anna-3.wav"}}
+Reference paths are relative to --references (default voice-design/references).
 """
 import os
 
@@ -50,10 +54,19 @@ def main():
     parser.add_argument("--stage-minutes", type=float, default=45)
     parser.add_argument("--batch", type=int, default=8)
     parser.add_argument("--limit", type=int, help="Only the first N sentences (probe)")
-    parser.add_argument("--voices", default=",".join(VOICES))
+    parser.add_argument("--voices-file", type=Path, help='JSON {"NAME": {"reference": "clip.wav", "text": "its words"}} '
+                        "instead of the two built-in voices")
+    parser.add_argument("--voices", help="Comma-separated subset of the voices (default: all)")
     parser.add_argument("--seed", type=int, default=20261127)
     parser.add_argument("--vram-fraction", type=float, default=0.60)
     args = parser.parse_args()
+    if args.voices_file:
+        VOICES.clear()
+        VOICES.update({name: (value["reference"], value["text"])
+                       for name, value in json.loads(args.voices_file.read_text(encoding="utf-8")).items()})
+    for name, (reference, _) in VOICES.items():
+        if not (args.references / reference).is_file():
+            parser.error(f"reference clip of {name} not found: {args.references / reference}")
     from faster_whisper import WhisperModel
     from jiwer import wer
     from qwen_tts import Qwen3TTSModel
@@ -67,7 +80,9 @@ def main():
     db.commit()
     rows = [json.loads(line) for line in args.scripts.read_text(encoding="utf-8").splitlines() if line.strip()]
     rows = rows[:args.limit]
-    voices = args.voices.split(",")
+    voices = args.voices.split(",") if args.voices else list(VOICES)
+    if set(voices) - set(VOICES):
+        parser.error(f"unknown voices {sorted(set(voices) - set(VOICES))}; known: {', '.join(VOICES)}")
     # Rounds keep their order; inside a round, similar lengths share a batch (less padding).
     rows.sort(key=lambda r: (r["round"], r["character_count"]))
     jobs = [{"id": f"{row['id']}_{voice}", "voice": voice, "row": row} for row in rows for voice in voices]

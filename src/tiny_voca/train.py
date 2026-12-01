@@ -1,4 +1,5 @@
-"""From-scratch training on validated durations. Running this starts paid compute.
+# Changed for tiny-voca-de: fine-tuning into new or renamed voices (--voice-init) and from training checkpoints without optimizer state. Original: tiny-voca by n4ze3m (Apache-2.0).
+"""Training on validated durations, from random weights or branched from a checkpoint (--init-from).
 
 There is no learned aligner and no alignment loss: token durations come from
 the annotation layer and must cover the acoustic frames exactly. The waveform
@@ -205,6 +206,37 @@ def load_compatible(module, state):
     return report
 
 
+VOICE_TABLES = ("model.voices.weight", "model.frame_voices.weight")
+
+
+def remap_voices(state, old, new, sources):
+    """Rows of the voice tables by name for a branched run whose voice list changed.
+
+    A name in both lists keeps its row. A new name starts from the row of the voice ``sources`` names for it, or
+    from the mean of the old voices. Names that are gone are dropped."""
+    out = dict(state)
+    for key in VOICE_TABLES:
+        table = state[key]
+        rows = []
+        for name in new:
+            origin = name if name in old else sources.get(name)
+            rows.append(table.mean(0) if origin is None else table[old.index(origin)])
+        out[key] = torch.stack(rows)
+    return out
+
+
+def voice_sources(pairs, old, new):
+    """``NEW=OLD`` pairs from --voice-init, checked against both voice lists."""
+    sources = {}
+    for pair in pairs:
+        name, _, origin = pair.partition("=")
+        if name not in new or name in old or origin not in old:
+            raise ValueError(f"--voice-init {pair!r}: expected NEW=OLD with NEW a new voice of this configuration "
+                             f"({', '.join(n for n in new if n not in old) or 'none'}) and OLD one of the checkpoint ({', '.join(old)})")
+        sources[name] = origin
+    return sources
+
+
 def balanced_indices(dataset, limit):
     """Stable round-robin over voices, independent of manifest order."""
     groups = defaultdict(list)
@@ -304,6 +336,9 @@ def main():
                         "weights, step counter and already-trained critics are taken over; the data order starts fresh")
     parser.add_argument("--new-data", action="store_true", help="With --init-from: the checkpoint comes from a different annotation "
                         "run or front end (same symbol inventory)")
+    parser.add_argument("--voice-init", action="append", default=[], metavar="NEW=OLD",
+                        help="With --init-from and a configuration whose voice list differs from the checkpoint's: start the "
+                        "new voice NEW from the checkpoint's voice OLD (default: the mean of its voices). Repeatable")
     parser.add_argument("--stop-file", type=Path, help="Save and exit after a step when this file appears")
     parser.add_argument("--recorded-voicing", action="store_true", help="Use the pitch tracker's voicing as it is, "
                         "without marking vowel frames voiced")
@@ -317,6 +352,8 @@ def main():
         parser.error(f"--weights may only override {sorted(WEIGHTS)}; GAN settings must be non-negative")
     if args.resume and args.init_from:
         parser.error("--init-from starts a new run; --resume continues one")
+    if args.voice_init and not args.init_from:
+        parser.error("--voice-init needs --init-from")
 
     # The budget file is re-read while training so a deliberate extension (or cut) takes effect.
     budget = {"deadline": math.inf, "checked": time.time()}
@@ -366,14 +403,22 @@ def main():
     recipe["branched_from"] = None
     step = 0
 
-    def compatible(state, what, same_data=True):
+    def compatible(state, what, same_data=True, voices_may_change=False):
         if state.get("format_version") != CHECKPOINT_FORMAT:
             raise ValueError(f"checkpoint predates phoneme tokens and supervised durations (format < 4); it cannot be {what}")
+        if "system" not in state:
+            raise ValueError(f"this is a model exported for inference; it cannot be {what}. Training needs a training "
+                             "checkpoint: a run's last.pt, or tiny-voca-de-train.pt from the release")
         if same_data and (state["frontend"] != frontend_fingerprint() or state["annotation"] != train.annotation):
             raise ValueError("checkpoint was trained with a different front end or annotation run "
                              "(branch with --init-from and --new-data to fine-tune on new annotations)")
-        if state["config"] != c.to_dict():
-            raise ValueError("checkpoint was trained with a different model configuration")
+        mine, theirs = c.to_dict(), dict(state["config"])
+        if voices_may_change:
+            mine.pop("speakers")
+            theirs.pop("speakers")
+        if theirs != mine:
+            raise ValueError("checkpoint was trained with a different model configuration"
+                             + ("" if voices_may_change else " (only the voice list may differ, and only with --init-from)"))
     if args.resume:
         state = torch.load(args.resume, map_location=args.device, weights_only=True)
         compatible(state, "resumed")
@@ -393,19 +438,30 @@ def main():
         state = torch.load(args.init_from, map_location=args.device, weights_only=True)
         # The symbol inventory is fixed (vocabulary size is part of the configuration),
         # so a checkpoint can be fine-tuned on another annotation run or front end.
-        compatible(state, "branched", same_data=not args.new_data)
+        compatible(state, "branched", same_data=not args.new_data, voices_may_change=True)
         step = state["step"]
-        loaded = load_compatible(system, state["system"])
+        old_voices, new_voices = list(state["config"]["speakers"]), list(c.speakers)
+        sources = voice_sources(args.voice_init, old_voices, new_voices)
+        weights = state["system"]
+        if old_voices != new_voices:
+            # Voices are matched by name, so a renamed, added or removed voice never inherits another's row by position.
+            weights = remap_voices(weights, old_voices, new_voices, sources)
+        loaded = load_compatible(system, weights)
         # Critics that have already been trained are taken over, otherwise a branch
         # in the adversarial phase would hand full-strength gradients from untrained
-        # critics to the generator. Optimizer moments are kept when no tensor changed.
+        # critics to the generator. Optimizer moments are kept when no tensor changed
+        # (and the checkpoint has them: a slim training checkpoint does not).
         loaded["critics"] = step > state["recipe"]["gan_start"]
         if loaded["critics"]:
             critics.load_state_dict(state["critics"])
-            critic_optimizer.load_state_dict(state["critic_optimizer"])
-        loaded["optimizer"] = not loaded["grown"] and not loaded["new"] and not loaded["dropped"]
+            if "critic_optimizer" in state:
+                critic_optimizer.load_state_dict(state["critic_optimizer"])
+        loaded["optimizer"] = (not loaded["grown"] and not loaded["new"] and not loaded["dropped"] and old_voices == new_voices
+                               and "optimizer" in state)
         if loaded["optimizer"]:
             optimizer.load_state_dict(state["optimizer"])
+        if old_voices != new_voices:
+            loaded["voices"] = {"from": old_voices, "to": new_voices, "init": sources}
         recipe["branched_from"] = {"step": step, "recipe": state["recipe"], "datasets": state["datasets"], "loaded": loaded}
         if args.new_data:
             recipe["branched_from"].update(frontend=state["frontend"], annotation=state["annotation"])
