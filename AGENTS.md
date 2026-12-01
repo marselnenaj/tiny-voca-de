@@ -92,3 +92,5 @@ espeak-ng or espeakng-loader. Every new code path gets a test there; keep them s
 - `*.pt`, `*.onnx`, `*.wav` and `data/`, `runs/` are ignored by git. Only the reference clips under
   `voice-design/references/` are committed audio.
 - Documentation and code comments are in English; the model speaks German.
+- Dependabot (`.github/dependabot.yml`) opens monthly grouped updates for GitHub Actions and Python. It leaves out
+  `espeak-ng` (npm) and `espeakng-loader` on purpose: a new eSpeak NG build changes the phonemes the model reads.

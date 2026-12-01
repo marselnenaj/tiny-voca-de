@@ -1,0 +1,24 @@
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]
+
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      python:
+        patterns: ["*"]
+    ignore:
+      # The phonemes must stay those the model was trained on; change these only together with a check
+      # (tests/test_german.py, scripts/compare_espeak.py).
+      - dependency-name: espeakng-loader
+
+# npm is left out on purpose: espeak-ng 1.0.2 is the exact eSpeak NG build the model was trained on.
+# Security alerts for it still arrive through Dependabot alerts.
