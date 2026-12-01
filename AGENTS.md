@@ -67,7 +67,7 @@ The exact commands are in `docs/train-your-voice.md` (new voice) and the README 
   into the ONNX graph, and `tests/test_watermark.py` checks both. It is the provider duty under Article 50(2) of
   the EU AI Act. Do not add an option to turn it off.
 - **Defaults point at a GPU.** `train` and `annotate` default to `--device cuda` (also for ROCm builds). Pass
-  `--device cpu` on machines without one.
+  `--device cpu` on machines without one. `voice-design/probe.py` and `generate.py` need the GPU (`cuda:0`).
 - **"Cloud only" in upstream docstrings** (`annotate.py`, `prepare.py`, `evaluate.py`, some scripts) is tiny-voca's
   wording for "not run in CI". Everything runs locally.
 

@@ -4,6 +4,7 @@ Voices are designed from descriptions of qualities only (no real person, no exis
     python voice-design/probe.py                      # the four candidates below
     python voice-design/probe.py f-dry m-warm         # some of them
     python voice-design/probe.py --voice anna "A woman in her forties with a low, calm voice, ..."
+Run it from the repository root; it needs a CUDA or ROCm graphics card and the voice extra.
 Output: voice-design/probe-out/<voice>-<n>.wav and index.txt with the texts. Listen, keep the take you like best
 as the voice's reference clip and pass it to generate.py (--voices-file).
 """
@@ -11,9 +12,6 @@ import argparse
 import time
 from pathlib import Path
 
-import soundfile as sf
-import torch
-from qwen_tts import Qwen3TTSModel
 
 VOICES = {
     "f-warm": "A woman in her early thirties speaking natural, relaxed conversational German. Warm, bright, "
@@ -51,6 +49,10 @@ if unknown:
     parser.error(f"unknown voices {sorted(unknown)}; known: {', '.join(VOICES)}")
 OUT = args.out
 OUT.mkdir(parents=True, exist_ok=True)
+import soundfile as sf  # noqa: E402
+import torch  # noqa: E402
+from qwen_tts import Qwen3TTSModel  # noqa: E402
+
 model = Qwen3TTSModel.from_pretrained("Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign", device_map="cuda:0",
                                       dtype=torch.bfloat16, attn_implementation="sdpa")
 with open(OUT / "index.txt", "w") as index:

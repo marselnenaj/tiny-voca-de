@@ -5,7 +5,7 @@ HUI speaker (zip from opendata.iisys.de).
 
 Per clip: decode, mono, resample to 24 kHz (soxr high quality), trim leading and
 trailing silence to 0.15 s, normalise loudness to -20 dBFS RMS with the peak
-held below -1 dBFS, filter (1-16 s, speech rate, clipping, empty text), then the
+held below -1 dBFS, filter (1-20 s, speech rate, clipping, empty text), then the
 upstream ``extract`` (log-mel, pYIN pitch, energy).
 
     python tools/prepare_de.py --config configs/de/train.json --output data/features --workers 28 \
@@ -245,7 +245,11 @@ def main():
             rows.append(list(thorsten_rows(args.thorsten, m_name)))
     jobs = []
     if args.synth:
-        jobs += [(row, row["split"], str(args.output), c.to_dict()) for row in synth_rows(args.synth)]
+        synthetic = list(synth_rows(args.synth))
+        unknown = sorted({row["speaker"] for row in synthetic} - set(c.speakers))
+        if unknown:
+            raise SystemExit(f"--synth has voices {unknown} that are not in the configuration's speakers ({', '.join(c.speakers)})")
+        jobs += [(row, row["split"], str(args.output), c.to_dict()) for row in synthetic]
     folder_voices = []
     for pair in args.folder:
         voice, _, folder = pair.partition("=")

@@ -134,7 +134,7 @@ tiny-voca-speak --checkpoint weights/tiny-voca-de.pt --voice DE-M --text-file br
 | Option | Default | Meaning |
 |---|---|---|
 | `--text` / `--text-file` | | The text, or a UTF-8 file with it |
-| `--voice` | `DE-F` | `DE-F` or `DE-M` |
+| `--voice` | the first voice | `DE-F` or `DE-M`, or the names of a model you trained |
 | `--speed` | 1.0 | Speaking rate |
 | `--pitch-shift` | 0 | Added to log F0 (0.058 is about one semitone) |
 | `--pitch-range` | 1.0 | Scales the pitch movement |
