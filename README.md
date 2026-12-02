@@ -175,6 +175,30 @@ does. To export the checkpoint yourself, run `python -m tiny_voca.export --check
 --output tiny-voca-de.onnx`. Adding `--int8 acoustic` stores the acoustic layers with 8-bit weights. The file
 gets smaller and about 20 % faster, but the timbre changes slightly, so listen before you use it.
 
+### Vocos post-filter (experimental)
+
+On phone speakers the voice can sound metallic: the built-in vocoder makes overtones between 2 and 5 kHz that are
+more regular than a real voice's, and small speakers bring that range forward. A
+[Vocos](https://github.com/gemelo-ai/vocos) network, trained on the model's own output next to the recordings,
+resynthesises the audio and removes most of that edge. Two of them are in release v0.1.2:
+
+| File | Size | Text to audio | Word errors (`DE-F` / `DE-M`) |
+|---|---|---|---|
+| without post-filter | | 209-222x | 5.4 % / 6.8 % |
+| `tiny-voca-de-vocos-small.pt` | 8 MB | 156-160x | 6.2 % / 7.4 % |
+| `tiny-voca-de-vocos-big.pt` | 54 MB | 88-92x | 4.5 % / 5.4 % |
+
+```bash
+tiny-voca-speak --checkpoint weights/tiny-voca-de.pt --vocos weights/tiny-voca-de-vocos-small.pt \
+  --text "Moment, ich schau kurz nach." --output moment.wav
+```
+
+In Python, pass `vocos=load_vocos(path)` (from `tiny_voca.vocos`) to `speak_text`. Measured on the 30 held-out
+sentences with PyTorch on 4 CPU threads (`scripts/compare_de.py score`, Whisper small) while the GPU was training,
+so the speeds are a lower bound and not comparable with the ONNX numbers above. It is experimental: on good
+speakers some listeners hear the plain model as clearer, the small one has slightly more word errors, and there is
+no ONNX export of it yet. The post-filter adds the AI-generated mark itself (see below).
+
 ### Android and sherpa-onnx
 
 The release also has the model in the Piper format of [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) 1.x:
@@ -286,6 +310,12 @@ Measured with `scripts/check_watermark.py`: all 74 clips of 0.5 to 7 seconds fou
 the unmarked first release). The pattern is public. The mark makes the origin checkable; it is not built to resist
 deliberate removal. Please do not use the voices to pass as a real person.
 
+The Vocos post-filter rebuilds the audio from its mel spectrogram, which removes the model's mark, so its head adds
+the same pattern again to the spectrum it predicts, 22 dB below that spectrum's envelope, before the inverse STFT
+([`src/tiny_voca/vocos.py`](src/tiny_voca/vocos.py)). On the 30 held-out sentences in both voices it was found in
+60 of 60 clips with either post-filter, 60 of 60 after MP3 at 64 kbit/s, and in none of the 60 clips of the same
+post-filter without it.
+
 ## Limits
 
 - German only. English words get a German pronunciation.
@@ -327,3 +357,5 @@ that I changed says so in its first line. The original README of tiny-voca is in
   not part of this repository or the weights (see the licence note under [Phonemes](#phonemes)).
 - wav2vec2 `facebook/wav2vec2-lv-60-espeak-cv-ft` (Apache-2.0): alignment of the training audio.
 - Whisper small through faster-whisper (MIT): screening and evaluation.
+- Vocos by Hubert Siuzdak / gemelo-ai (MIT): the post-filter's architecture, re-implemented in
+  `src/tiny_voca/vocos.py`. The big post-filter is fine-tuned from `charactr/vocos-mel-24khz` (MIT).

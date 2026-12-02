@@ -1,4 +1,4 @@
-# Changed for tiny-voca-de: German sentence splitting and messages, --voice checked against the checkpoint, AI-generated audio mark. Original: tiny-voca by n4ze3m (Apache-2.0).
+# Changed for tiny-voca-de: German sentence splitting and messages, --voice checked against the checkpoint, AI-generated audio mark, optional Vocos post-filter. Original: tiny-voca by n4ze3m (Apache-2.0).
 import argparse
 import os
 from pathlib import Path
@@ -140,7 +140,7 @@ def speak(model, text, voice, speed=1.0, pitch_shift=0.0, seed=0, pitch_range=1.
     return wave, phones, details
 
 
-def speak_text(model, text, voice, speed=1.0, pitch_shift=0.0, seed=0, pitch_range=1.0, peak=PEAK):
+def speak_text(model, text, voice, speed=1.0, pitch_shift=0.0, seed=0, pitch_range=1.0, peak=PEAK, vocos=None):
     """Text of any length -> (float waveform tensor, phonemized utterances).
 
     The text is read sentence by sentence and the audio is joined. A text that
@@ -151,7 +151,8 @@ def speak_text(model, text, voice, speed=1.0, pitch_shift=0.0, seed=0, pitch_ran
     when no sentence could be read, ``NothingToPronounce`` says so. The audio
     is scaled down as a whole when it peaks above ``peak``, so that it can be
     saved as 16-bit samples without clipping; ``peak=None`` returns the
-    model's output as it is."""
+    model's output as it is. ``vocos`` (``tiny_voca.vocos.load_vocos``) resynthesises the
+    joined audio with the Vocos post-filter, which carries the AI-generated mark too."""
     limit = model.config.max_tokens - 12
     waves, spoken = [], []
 
@@ -180,6 +181,9 @@ def speak_text(model, text, voice, speed=1.0, pitch_shift=0.0, seed=0, pitch_ran
     if not waves:
         raise NothingToPronounce(f"nothing in the text could be read: {_only()}")
     wave = torch.cat(waves)
+    if vocos is not None:
+        with torch.inference_mode():
+            wave = vocos(wave[None].to(next(vocos.parameters()).device).float())[0].cpu()
     return (wave if peak is None else limit_peak(wave, peak)), spoken
 
 
@@ -194,6 +198,7 @@ def main():
     parser.add_argument("--speed", type=float, default=1)
     parser.add_argument("--pitch-shift", type=float, default=0, help="Added to log F0 (0.058 is about one semitone)")
     parser.add_argument("--pitch-range", type=float, default=1, help="Scale pitch movement around the utterance mean (1 = as predicted)")
+    parser.add_argument("--vocos", type=Path, help="Vocos post-filter from the release (tiny-voca-de-vocos-*.pt, experimental)")
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--frontend", choices=FRONTENDS, help="Phonemizer (default: TINY_VOCA_FRONTEND, else the one the checkpoint was trained with)")
     parser.add_argument("--allow-frontend-mismatch", action="store_true",
@@ -210,7 +215,12 @@ def main():
         parser.error(f"--voice must be one of {', '.join(model.config.speakers)}")
     text = args.text if args.text is not None else args.text_file.read_text(encoding="utf-8")
     try:
-        raw, spoken = speak_text(model, text, voice, args.speed, args.pitch_shift, pitch_range=args.pitch_range, peak=None)
+        vocos = None
+        if args.vocos:
+            from .vocos import load_vocos
+            vocos = load_vocos(args.vocos, args.device)
+        raw, spoken = speak_text(model, text, voice, args.speed, args.pitch_shift, pitch_range=args.pitch_range, peak=None,
+                                 vocos=vocos)
     except NothingToPronounce:
         parser.exit(1, f"{_only()}. Nothing in the text could be read, so no file was written.\n")
     wave = limit_peak(raw)

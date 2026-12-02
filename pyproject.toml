@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "tiny-voca-de"
-version = "0.1.1"
+version = "0.1.2"
 description = "Small German conversational text-to-speech: two voices, 4.5M parameters, runs on the CPU. Built on tiny-voca."
 readme = "README.md"
 authors = [{ name = "marselnenaj" }, { name = "Muhammed Nazeem (tiny-voca)" }]

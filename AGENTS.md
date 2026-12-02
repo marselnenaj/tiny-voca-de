@@ -19,6 +19,7 @@ and two designed voices, `DE-F` and `DE-M`. Weights are not in git; they come fr
 | `src/tiny_voca/annotate.py` | Phonemes and durations for prepared features (wav2vec2 forced alignment) |
 | `src/tiny_voca/infer.py` | `tiny-voca-speak` and `speak_text`: text of any length to audio |
 | `src/tiny_voca/export.py` | ONNX export; writes `<output>.onnx` and `<output>.json` |
+| `src/tiny_voca/vocos.py` | Experimental Vocos post-filter (`--vocos`, release files `tiny-voca-de-vocos-*.pt`); adds the AI-generated mark in its own spectrum |
 | `src/tiny_voca/model.py` | The network and the source-filter vocoder |
 | `tools/prepare_de.py` | Audio to feature files: own recordings (`--folder`), the synthetic set (`--synth`), Thorsten-Voice, HUI |
 | `voice-design/` | Designed voices with Qwen3-TTS: `probe.py` (describe), `generate.py` (record the set), `scripts.jsonl` (4,491 sentences), `references/` (the release voices' reference clips) |
@@ -65,7 +66,8 @@ The exact commands are in `docs/train-your-voice.md` (new voice) and the README 
   the same folder; it gets overwritten.
 - **The AI-generated mark must stay.** `infer.py` calls `synthesize(..., mark=True)`, `export.py` builds the mark
   into the ONNX graph, and `tests/test_watermark.py` checks both. `scripts/export_sherpa.py` wraps the released
-  graph unchanged, and `scripts/check_sherpa.py` checks the mark in sherpa-onnx's output. It is the provider duty under Article 50(2) of
+  graph unchanged, and `scripts/check_sherpa.py` checks the mark in sherpa-onnx's output. `vocos.py` resynthesises the
+  audio, so it adds the mark again before its inverse STFT; `tests/test_vocos.py` checks that. It is the provider duty under Article 50(2) of
   the EU AI Act. Do not add an option to turn it off.
 - **Defaults point at a GPU.** `train` and `annotate` default to `--device cuda` (also for ROCm builds). Pass
   `--device cpu` on machines without one. `voice-design/probe.py` and `generate.py` need the GPU (`cuda:0`).
