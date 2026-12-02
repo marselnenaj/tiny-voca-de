@@ -94,3 +94,6 @@ espeak-ng or espeakng-loader. Every new code path gets a test there; keep them s
 - Documentation and code comments are in English; the model speaks German.
 - Dependabot (`.github/dependabot.yml`) opens monthly grouped updates for GitHub Actions and Python. It leaves out
   `espeak-ng` (npm) and `espeakng-loader` on purpose: a new eSpeak NG build changes the phonemes the model reads.
+  Patch and minor updates merge on their own once the `test` check passes
+  (`.github/workflows/dependabot-automerge.yml`); major updates wait for review. Pushes to `main` by the owner
+  bypass the required check.
