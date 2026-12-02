@@ -22,7 +22,7 @@ and two designed voices, `DE-F` and `DE-M`. Weights are not in git; they come fr
 | `src/tiny_voca/model.py` | The network and the source-filter vocoder |
 | `tools/prepare_de.py` | Audio to feature files: own recordings (`--folder`), the synthetic set (`--synth`), Thorsten-Voice, HUI |
 | `voice-design/` | Designed voices with Qwen3-TTS: `probe.py` (describe), `generate.py` (record the set), `scripts.jsonl` (4,491 sentences), `references/` (the release voices' reference clips) |
-| `scripts/` | Measurements and checks: `compare_de.py` (README numbers), `check_onnx_de.py`, `check_watermark.py`, `slim_checkpoint.py`, `readme_charts.py` |
+| `scripts/` | Measurements and checks: `compare_de.py` (README numbers), `check_onnx_de.py`, `check_watermark.py`, `slim_checkpoint.py`, `readme_charts.py`; `export_sherpa.py` + `check_sherpa.py` (Piper-format model for sherpa-onnx 1.x / SherpaTTS on Android) |
 | `configs/de/train.json` | The one configuration of the release. Every German step uses it, or a copy with other `speakers` |
 | `docs/train-your-voice.md` | The step-by-step procedure for a new voice. Follow it for any "train/add/clone a voice" task |
 | `docs/data-de.md` | Data sources, licences and processing of the release |
@@ -64,7 +64,8 @@ The exact commands are in `docs/train-your-voice.md` (new voice) and the README 
 - **`export` writes `<output>.json` next to the ONNX file.** Do not give a configuration file the same stem in
   the same folder; it gets overwritten.
 - **The AI-generated mark must stay.** `infer.py` calls `synthesize(..., mark=True)`, `export.py` builds the mark
-  into the ONNX graph, and `tests/test_watermark.py` checks both. It is the provider duty under Article 50(2) of
+  into the ONNX graph, and `tests/test_watermark.py` checks both. `scripts/export_sherpa.py` wraps the released
+  graph unchanged, and `scripts/check_sherpa.py` checks the mark in sherpa-onnx's output. It is the provider duty under Article 50(2) of
   the EU AI Act. Do not add an option to turn it off.
 - **Defaults point at a GPU.** `train` and `annotate` default to `--device cuda` (also for ROCm builds). Pass
   `--device cpu` on machines without one. `voice-design/probe.py` and `generate.py` need the GPU (`cuda:0`).

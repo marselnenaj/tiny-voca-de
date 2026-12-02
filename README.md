@@ -175,6 +175,31 @@ does. To export the checkpoint yourself, run `python -m tiny_voca.export --check
 --output tiny-voca-de.onnx`. Adding `--int8 acoustic` stores the acoustic layers with 8-bit weights. The file
 gets smaller and about 20 % faster, but the timbre changes slightly, so listen before you use it.
 
+### Android and sherpa-onnx
+
+The release also has the model in the Piper format of [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) 1.x:
+`tiny-voca-de-sherpa.onnx` and `tiny-voca-de-sherpa-tokens.txt`. With
+[SherpaTTS](https://github.com/woheller69/ttsEngine) it becomes a system voice on Android, for e-book readers such
+as Librera too:
+
+1. Download both files to the phone.
+2. In SherpaTTS, open the language list and tap "Install Piper Model from SD". Enter `deu` as the language code,
+   pick `tiny-voca-de-sherpa.onnx` as the model and `tiny-voca-de-sherpa-tokens.txt` as the tokens file. The app
+   keeps one voice per language, so remove another German voice first.
+3. Speaker 0 is `DE-F`, speaker 1 is `DE-M`.
+
+sherpa-onnx reads the text with its own eSpeak NG, so the German normalizer does not run (dates, abbreviations and
+units come out as eSpeak reads them). A small graph in front of the unchanged release model turns sherpa's IPA
+codepoints into the model's phonemes, and the AI-generated mark stays in the audio. On the 4,491 sentences of
+`voice-design/scripts.jsonl` the phonemes match `tiny_voca.text.phonemize` for 89 % of the texts and 99.7 % of the
+phonemes; most of the rest is `t s` read as `ts` and `p f` as `pf` (`scripts/check_sherpa.py`). Through
+sherpa-onnx 1.13, the version in SherpaTTS 3.4, the 30 held-out sentences have 4.5 % (`DE-F`) and 5.4 % (`DE-M`)
+word errors (Whisper small, `scripts/compare_de.py`) at 216x real time on 4 threads. sherpa-onnx 2.x no longer
+contains eSpeak NG and cannot read text with this model by itself.
+
+To build the two files yourself: `TINY_VOCA_FRONTEND=de PYTHONPATH=src python scripts/export_sherpa.py
+weights/tiny-voca-de.onnx sherpa/`.
+
 ### Phonemes
 
 The model reads eSpeak NG phonemes. By default they come from the eSpeak NG library in the
