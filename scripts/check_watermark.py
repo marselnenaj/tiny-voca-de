@@ -26,8 +26,8 @@ def mp3_round_trip(audio, rate):
     with tempfile.TemporaryDirectory() as folder:
         source, coded, back = (Path(folder) / name for name in ("a.wav", "a.mp3", "b.wav"))
         sf.write(source, audio, rate)
-        subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-i", source, "-c:a", "libmp3lame", "-b:a", "64k", coded], check=True)
-        subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-i", coded, back], check=True)
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-i", source, "-c:a", "libmp3lame", "-b:a", "64k", coded], check=True, timeout=60)
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-i", coded, back], check=True, timeout=60)
         return sf.read(back)
 
 

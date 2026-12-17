@@ -21,6 +21,9 @@ sentence read by two voices never sits on both sides.
 """
 
 import argparse
+import atexit
+from collections import OrderedDict
+import contextlib
 import hashlib
 import io
 import json
@@ -61,30 +64,30 @@ def thorsten_rows(folder, speaker):
 
 
 def hui_rows(zip_path, speaker, hours, seed=7):
-    archive = zipfile.ZipFile(zip_path)
-    names = set(archive.namelist())
-    items = []
-    for meta in sorted(n for n in names if n.endswith("metadata.csv")):
-        base = meta.rsplit("/", 1)[0]
-        for line in archive.read(meta).decode("utf-8").splitlines():
-            parts = line.split("|")
-            if len(parts) < 2:
-                continue
-            wav = f"{base}/wavs/{parts[0]}.wav"
-            if wav in names:
-                items.append((wav, parts[1].strip(), base))
-    random.Random(seed).shuffle(items)
-    budget = hours * 3600 if hours else math.inf
-    used = 0.0
-    for wav, text, base in items:
-        if used >= budget:
-            break
-        info = archive.getinfo(wav)
-        used += max(0.0, (info.file_size - 44) / (44100 * 2))  # 16-bit mono 44.1 kHz estimate
-        yield {"id": "hui-" + wav.replace("/", "-")[:-4], "text": text, "speaker": speaker, "zip": str(zip_path), "member": wav,
-               "provenance": {"origin": "HUI-Audio-Corpus-German clean / " + base.split("/")[0], "source_license": "CC0-1.0",
-                              "source_url": "https://opendata.iisys.de/dataset/hui-audio-corpus-german/",
-                              "source_id": wav, "book": base}}
+    with zipfile.ZipFile(zip_path) as archive:
+        names = set(archive.namelist())
+        items = []
+        for meta in sorted(n for n in names if n.endswith("metadata.csv")):
+            base = meta.rsplit("/", 1)[0]
+            for line in archive.read(meta).decode("utf-8").splitlines():
+                parts = line.split("|")
+                if len(parts) < 2:
+                    continue
+                wav = f"{base}/wavs/{parts[0]}.wav"
+                if wav in names:
+                    items.append((wav, parts[1].strip(), base))
+        random.Random(seed).shuffle(items)
+        budget = hours * 3600 if hours else math.inf
+        used = 0.0
+        for wav, text, base in items:
+            if used >= budget:
+                break
+            info = archive.getinfo(wav)
+            used += max(0.0, (info.file_size - 44) / (44100 * 2))  # 16-bit mono 44.1 kHz estimate
+            yield {"id": "hui-" + wav.replace("/", "-")[:-4], "text": text, "speaker": speaker, "zip": str(zip_path), "member": wav,
+                   "provenance": {"origin": "HUI-Audio-Corpus-German clean / " + base.split("/")[0], "source_license": "CC0-1.0",
+                                  "source_url": "https://opendata.iisys.de/dataset/hui-audio-corpus-german/",
+                                  "source_id": wav, "book": base}}
 
 
 def synth_rows(root):
@@ -144,7 +147,34 @@ def folder_splits(rows, fixed=None):
         yield row, order.get(sentence_key(row["text"]), "train")
 
 
-_zip_cache = {}
+_MAX_OPEN_ZIPS = 4
+_zip_cache: OrderedDict[str, zipfile.ZipFile] = OrderedDict()
+
+
+def close_zip_cache():
+    while _zip_cache:
+        _, archive = _zip_cache.popitem(last=False)
+        try:
+            archive.close()
+        except Exception:
+            pass
+
+
+atexit.register(close_zip_cache)
+
+
+def _open_zip(path):
+    key = str(path)
+    archive = _zip_cache.get(key)
+    if archive is not None:
+        _zip_cache.move_to_end(key)
+        return archive
+    while len(_zip_cache) >= _MAX_OPEN_ZIPS:
+        _, oldest = _zip_cache.popitem(last=False)
+        oldest.close()
+    archive = zipfile.ZipFile(key)
+    _zip_cache[key] = archive
+    return archive
 
 
 def load_audio(row):
@@ -152,7 +182,7 @@ def load_audio(row):
         return sf.read(io.BytesIO(row["audio"]), dtype="float32", always_2d=True)
     if "file" in row:
         return sf.read(row["file"], dtype="float32", always_2d=True)
-    archive = _zip_cache.get(row["zip"]) or _zip_cache.setdefault(row["zip"], zipfile.ZipFile(row["zip"]))
+    archive = _open_zip(row["zip"])
     return sf.read(io.BytesIO(archive.read(row["member"])), dtype="float32", always_2d=True)
 
 
@@ -279,32 +309,34 @@ def main():
     (args.output / "features.json").write_text(json.dumps({"fingerprint": c.acoustic_fingerprint, "fields": c.acoustic_config,
         "pyin_resolution": PYIN_RESOLUTION, "loudness": {"rms_db": TARGET_RMS_DB, "peak_db": PEAK_DB}, "trim_top_db": 40}))
     print("features.json written", flush=True)
-    streams = {s: (args.output / f"{s}.jsonl").open("w", encoding="utf-8") for s in ("train", "validation", "test")}
-    rejects = (args.output / "rejected.jsonl").open("w", encoding="utf-8")
-    counts = {s: [0, 0] for s in streams}
-    keys = {s: 0 for s in streams}
+    counts = {s: [0, 0] for s in ("train", "validation", "test")}
+    keys = {s: 0 for s in ("train", "validation", "test")}
     context = mp.get_context("spawn")
-    with context.Pool(args.workers, maxtasksperchild=400) as pool:
-        for done, result in enumerate(pool.imap_unordered(work, jobs, chunksize=4), 1):
-            if result["ok"]:
-                entry = result["entry"]
-                split = entry["path"].split("/")[0]
-                entry = {"record_key": f"0:{keys[split]}", **entry}
-                keys[split] += 1
-                streams[split].write(json.dumps(entry, ensure_ascii=False) + "\n")
-                counts[split][0] += 1
-            else:
-                rejects.write(json.dumps(result["reject"], ensure_ascii=False) + "\n")
-                counts[result["reject"]["split"]][1] += 1
-            if done % 500 == 0:
-                print(json.dumps({"done": done, "of": len(jobs), "counts": counts}), flush=True)
-    for split, stream in streams.items():
-        stream.close()
+    with contextlib.ExitStack() as stack:
+        streams = {
+            s: stack.enter_context((args.output / f"{s}.jsonl").open("w", encoding="utf-8"))
+            for s in ("train", "validation", "test")
+        }
+        rejects = stack.enter_context((args.output / "rejected.jsonl").open("w", encoding="utf-8"))
+        with context.Pool(args.workers, maxtasksperchild=400) as pool:
+            for done, result in enumerate(pool.imap_unordered(work, jobs, chunksize=4), 1):
+                if result["ok"]:
+                    entry = result["entry"]
+                    split = entry["path"].split("/")[0]
+                    entry = {"record_key": f"0:{keys[split]}", **entry}
+                    keys[split] += 1
+                    streams[split].write(json.dumps(entry, ensure_ascii=False) + "\n")
+                    counts[split][0] += 1
+                else:
+                    rejects.write(json.dumps(result["reject"], ensure_ascii=False) + "\n")
+                    counts[result["reject"]["split"]][1] += 1
+                if done % 500 == 0:
+                    print(json.dumps({"done": done, "of": len(jobs), "counts": counts}), flush=True)
+    for split in ("train", "validation", "test"):
         accepted, rejected = counts[split]
         (args.output / f"{split}.preparation.json").write_text(json.dumps(
             {"identity": {"acoustic": c.acoustic_fingerprint, "tool": "tools/prepare_de.py", "speakers": list(c.speakers)},
              "complete": True, "accepted": accepted, "rejected": rejected}))
-    rejects.close()
     print(json.dumps({"finished": True, "counts": counts}), flush=True)
 
 

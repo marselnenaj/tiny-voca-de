@@ -125,11 +125,11 @@ def synth(args):
         audio = [speak(text) for text in texts]
         seconds = sum(len(a) for a in audio) / rate
         result = {"label": label, "audio_seconds": round(seconds, 2), "threads": args.threads,
-                  "text_to_audio": round(seconds / best_time(lambda: [speak(text) for text in texts]), 1)}
+                  "text_to_audio": round(seconds / best_time(lambda fn=speak: [fn(text) for text in texts]), 1)}
         if parts:
             phonemize, model_call = parts
             phones = [phonemize(text) for text in texts]
-            result["model_only"] = round(seconds / best_time(lambda: [model_call(p) for p in phones]), 1)
+            result["model_only"] = round(seconds / best_time(lambda fn=model_call, ps=phones: [fn(p) for p in ps]), 1)
         slug = re.sub(r"[^a-z0-9]+", "-", label.lower()).strip("-")
         for n, a in enumerate(audio, 1):
             peak = float(np.abs(a).max()) or 1.0

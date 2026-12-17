@@ -115,7 +115,7 @@ def main():
     rows = []
 
     def take(lines, count, origin, url, category):
-        pool = sorted({s for s in (usable(l) for l in lines) if s and s.lower() not in seen})
+        pool = sorted({s for s in (usable(line) for line in lines) if s and s.lower() not in seen})
         rng.shuffle(pool)
         # A quarter questions and a tenth exclamations (the first batch was short of
         # both); the rest statements. Longer sentences first within each kind.

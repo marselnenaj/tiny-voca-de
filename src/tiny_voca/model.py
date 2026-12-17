@@ -249,9 +249,9 @@ class SourceFilter(nn.Module):
 
 
 class TinyVoca(nn.Module):
-    def __init__(self, config=Config()):
+    def __init__(self, config=None):
         super().__init__()
-        self.config = c = config
+        self.config = c = config if config is not None else Config()
         self.tokens = nn.Embedding(c.vocab_size, c.channels, padding_idx=0)
         self.stress = nn.Embedding(3, c.channels)
         self.voices = nn.Embedding(len(c.speakers), c.channels)

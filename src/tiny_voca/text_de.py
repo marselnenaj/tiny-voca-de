@@ -22,11 +22,14 @@ training corpus by ``tools/de_inventory.py``); it is append-only like the
 English one.
 """
 
+import atexit
+from collections import deque
 import ctypes
 import importlib.util
 import json
 import os
 from pathlib import Path
+import queue
 import re
 import subprocess
 import threading
@@ -154,28 +157,126 @@ def _month(name):
 # output), so a worker is replaced well before that, and an empty answer for text with letters is retried once
 # in a fresh process.
 RESTART_AFTER_RUNS = 150
+WORKER_READ_TIMEOUT = float(os.environ.get("TINY_VOCA_NODE_TIMEOUT", "30"))
+
+_workers_lock = threading.Lock()
+_active_workers = set()
+
+
+def _close_all_workers():
+    with _workers_lock:
+        workers = list(_active_workers)
+    for worker in workers:
+        try:
+            worker.close()
+        except Exception:
+            pass
+
+
+atexit.register(_close_all_workers)
 
 
 class _Worker:
-    def __init__(self):
-        self.process = subprocess.Popen(["node", str(NODE_SCRIPT)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                        stderr=subprocess.DEVNULL, text=True, encoding="utf-8", bufsize=1)
+    def __init__(self, command=None, timeout=None):
+        cmd = command if command is not None else ["node", str(NODE_SCRIPT)]
+        self.timeout = WORKER_READ_TIMEOUT if timeout is None else float(timeout)
+        self._stdout_queue = queue.Queue()
+        self._stderr_tail = deque(maxlen=50)
+        self._closed = False
+        self.process = subprocess.Popen(
+            cmd,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            bufsize=1,
+        )
+        with _workers_lock:
+            _active_workers.add(self)
+        self._stdout_thread = threading.Thread(target=self._read_stdout, daemon=True)
+        self._stderr_thread = threading.Thread(target=self._drain_stderr, daemon=True)
+        self._stdout_thread.start()
+        self._stderr_thread.start()
+
+    def _read_stdout(self):
+        try:
+            assert self.process.stdout is not None
+            for line in self.process.stdout:
+                self._stdout_queue.put(line)
+        except Exception:
+            pass
+        finally:
+            self._stdout_queue.put(None)
+
+    def _drain_stderr(self):
+        try:
+            assert self.process.stderr is not None
+            for line in self.process.stderr:
+                self._stderr_tail.append(line.rstrip())
+        except Exception:
+            pass
+
+    def _stderr_summary(self):
+        lines = [line for line in list(self._stderr_tail) if line]
+        return "; ".join(lines[-5:]) if lines else ""
 
     def ask(self, request):
-        self.process.stdin.write(json.dumps({"id": 0, **request}, ensure_ascii=False) + "\n")
-        self.process.stdin.flush()
-        line = self.process.stdout.readline()
+        try:
+            assert self.process.stdin is not None
+            self.process.stdin.write(json.dumps({"id": 0, **request}, ensure_ascii=False) + "\n")
+            self.process.stdin.flush()
+        except OSError as error:
+            detail = self._stderr_summary()
+            self.close()
+            suffix = f" (stderr: {detail})" if detail else ""
+            raise RuntimeError(f"failed writing to the eSpeak NG Node phonemizer{suffix}") from error
+        try:
+            line = self._stdout_queue.get(timeout=self.timeout)
+        except queue.Empty as error:
+            detail = self._stderr_summary()
+            self.close()
+            suffix = f" (stderr: {detail})" if detail else ""
+            raise TimeoutError(
+                f"the eSpeak NG Node phonemizer timed out after {self.timeout:.1f}s{suffix}"
+            ) from error
         if not line:
-            raise RuntimeError("the eSpeak NG Node phonemizer exited")
+            detail = self._stderr_summary()
+            self.close()
+            suffix = f" (stderr: {detail})" if detail else ""
+            raise RuntimeError(f"the eSpeak NG Node phonemizer exited{suffix}")
         reply = json.loads(line)
         if reply.get("runs", 0) >= RESTART_AFTER_RUNS:
             self.close()
         return reply
 
     def close(self):
+        if self._closed:
+            return
+        self._closed = True
+        with _workers_lock:
+            _active_workers.discard(self)
+        try:
+            if self.process.stdin is not None and not self.process.stdin.closed:
+                self.process.stdin.close()
+        except OSError:
+            pass
         if self.process.poll() is None:
-            self.process.stdin.close()
-            self.process.wait(timeout=10)
+            try:
+                self.process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                self.process.terminate()
+                try:
+                    self.process.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    self.process.kill()
+                    self.process.wait(timeout=2)
+        for pipe in (self.process.stdout, self.process.stderr):
+            if pipe is not None and not pipe.closed:
+                try:
+                    pipe.close()
+                except OSError:
+                    pass
 
 
 _local = threading.local()
@@ -185,7 +286,7 @@ def _worker(fresh=False):
     worker = getattr(_local, "worker", None)
     if fresh and worker is not None:
         worker.close()
-    if fresh or worker is None or worker.process.poll() is not None:
+    if fresh or worker is None or worker._closed or worker.process.poll() is not None:
         worker = _local.worker = _Worker()
     return worker
 

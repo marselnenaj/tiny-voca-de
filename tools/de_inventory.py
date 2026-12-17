@@ -61,7 +61,7 @@ def main():
     vowels = [u for u in kept if unicodedata.normalize("NFD", u)[0] in VOWEL_LETTERS]
     consonants = [u for u in kept if u not in vowels]
     fallback = {}
-    for unit, count in counts.items():
+    for unit, _count in counts.items():
         if unit in kept:
             continue
         target = MANUAL_FALLBACK.get(unit)

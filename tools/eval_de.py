@@ -62,7 +62,7 @@ def wer(reference, hypothesis):
 def to_ogg(wave, rate, path):
     with tempfile.NamedTemporaryFile(suffix=".wav") as temporary:
         sf.write(temporary.name, wave, rate, subtype="PCM_16")
-        subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-i", temporary.name, "-c:a", "libopus", "-b:a", "48k", str(path)], check=True)
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-i", temporary.name, "-c:a", "libopus", "-b:a", "48k", str(path)], check=True, timeout=60)
 
 
 def evaluate(checkpoint, out, report, asr, device="cpu"):

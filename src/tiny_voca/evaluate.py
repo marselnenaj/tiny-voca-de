@@ -24,11 +24,9 @@ import re
 import numpy as np
 import torch
 
-from .config import Config
 from .data import AnnotatedDataset
 from .infer import load_model, speak
 from .losses import SpectralLoss
-from .text import phonemize
 
 NOVEL_SENTENCES = (
     "The quick brown fox jumps over the lazy dog near the quiet river.",
