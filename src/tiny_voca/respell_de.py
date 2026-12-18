@@ -139,7 +139,7 @@ _PHRASE_ONLY = {"you", "to", "my", "way", "the", "and", "of", "for", "no", "use"
 _GERMAN_WORDS = {"daten", "posten", "postens", "noten", "start", "starts", "starten", "startet", "starte", "not",
                  "tot", "tote", "toten", "fort", "ofen", "links", "beste", "besten", "bester", "bestes", "linke",
                  "linken", "fans", "shows", "tools", "fairer", "faire", "fairen", "dealer", "noter", "gestartet",
-                 "anderen", "ander", "andere", "mein", "use", "gebot", "geboten", "gelinkt", "post", "postens",
+                 "anderen", "ander", "andere", "mein", "use", "gebot", "geboten", "gelinkt", "post",
                  "branche", "branchen", "tablett", "tabletts", "tablette", "tabletten", "beate", "heroin",
                  "raps", "pythons", "eventuell", "eventuelle", "eventuellen", "eventueller", "eventuelles", "letter", "lettern", "rappe", "rappen"}
 _ENDINGS = ("", "s", "e", "en", "n", "t", "d", "et", "st", "est", "te", "ten", "er", "ers", "ern", "in", "innen",

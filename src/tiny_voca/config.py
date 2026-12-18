@@ -3,7 +3,7 @@ from dataclasses import asdict, dataclass
 import hashlib
 import json
 
-from .text import BASE_SYMBOLS as _BASE_SYMBOLS, SYMBOLS as _SYMBOLS
+from .text import BASE_SYMBOLS as _BASE_SYMBOLS
 
 CHECKPOINT_FORMAT = 4  # 2-3: byte tokens + learned aligner (rejected explicitly).
 ANNOTATION_VERSION = 3
