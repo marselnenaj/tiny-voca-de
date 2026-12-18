@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "tiny-voca-de"
-version = "0.1.3"
+version = "0.2.0"
 description = "Small German conversational text-to-speech: two voices, 4.5M parameters, runs on the CPU. Built on tiny-voca."
 readme = "README.md"
 authors = [{ name = "marselnenaj" }, { name = "Muhammed Nazeem (tiny-voca)" }]
@@ -32,6 +32,8 @@ Issues = "https://github.com/marselnenaj/tiny-voca-de/issues"
 [project.optional-dependencies]
 # ONNX Runtime for the exported model (tiny-voca-de.onnx), and onnx for exporting your own.
 onnx = ["onnxruntime>=1.18,<2", "onnx>=1.16,<2"]
+# Wyoming server for Home Assistant (tiny-voca-wyoming): runs the ONNX model, no PyTorch needed at run time.
+wyoming = ["wyoming>=1.7,<2", "onnxruntime>=1.18,<2"]
 # The "own" front end: text to phonemes without eSpeak.
 own = ["dizione @ git+https://github.com/n4ze3m/dizione@8cd889e4de7be6bd1dd2e6891344a0729fa14dd4"]
 prepare = ["librosa>=0.10.2,<1", "pyarrow>=15,<25", "huggingface-hub>=0.34,<3"]
@@ -52,6 +54,7 @@ tiny-voca-evaluate = "tiny_voca.evaluate:main"
 tiny-voca-speak = "tiny_voca.infer:main"
 tiny-voca-check = "tiny_voca.check:main"
 tiny-voca-inspect = "tiny_voca.inspect:main"
+tiny-voca-wyoming = "tiny_voca.wyoming_server:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

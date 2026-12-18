@@ -15,11 +15,16 @@ and two designed voices, `DE-F` and `DE-M`. Weights are not in git; they come fr
 | Path | What |
 |---|---|
 | `src/tiny_voca/` | The package. Upstream modules plus `text_de.py` (German text and eSpeak NG), `watermark.py` and `check.py` (the AI-generated mark) |
+| `src/tiny_voca/spell_de.py`, `src/tiny_voca/respell_de.py` | German front end revision 2 (`TINY_VOCA_DE_REVISION=2`): every number, date and code in words; st/sp compounds eSpeak reads with s, English words (Denglisch) and sounds ("Hmm", "haha") respelled; about 600 more English words as phonemes in `denglisch_de.json`. Shared cases in `tests/fixtures/spell-de.json` and `respell-de.json` |
 | `src/tiny_voca/train.py` | Training, resume (`--resume`) and branching/fine-tuning (`--init-from`, `--voice-init`) |
 | `src/tiny_voca/annotate.py` | Phonemes and durations for prepared features (wav2vec2 forced alignment) |
 | `src/tiny_voca/infer.py` | `tiny-voca-speak` and `speak_text`: text of any length to audio |
-| `src/tiny_voca/export.py` | ONNX export; writes `<output>.onnx` and `<output>.json` |
-| `src/tiny_voca/vocos.py` | Experimental Vocos post-filter (`--vocos`, release files `tiny-voca-de-vocos-*.pt`); adds the AI-generated mark in its own spectrum |
+| `src/tiny_voca/stream.py` | `speak_stream` and `python -m tiny_voca.stream`: text arriving piece by piece (a language model) to audio piece by piece |
+| `src/tiny_voca/lead_in.py` | The silence before the first sound (about 150 ms): cut to 100 ms on the first piece of an answer (stream, Wyoming), plain NumPy |
+| `src/tiny_voca/textsplit.py` | Sentences, the final full stop, shorter pieces and the streaming `Chunker`; plain Python without torch |
+| `src/tiny_voca/wyoming_server.py` | `tiny-voca-wyoming`: Wyoming server for Home Assistant, ONNX Runtime only, text streaming |
+| `src/tiny_voca/export.py` | ONNX export; writes `<output>.onnx` and `<output>.json`; `--vocos` builds the post-filter into the graph (`VocosGraph`) |
+| `src/tiny_voca/vocos.py` | Vocos post-filter: the commands use it by default when its release file (`tiny-voca-de-vocos*.pt`) lies next to the checkpoint, `--no-vocos` turns it off; adds the AI-generated mark in its own spectrum |
 | `src/tiny_voca/model.py` | The network and the source-filter vocoder |
 | `tools/prepare_de.py` | Audio to feature files: own recordings (`--folder`), the synthetic set (`--synth`), Thorsten-Voice, HUI |
 | `voice-design/` | Designed voices with Qwen3-TTS: `probe.py` (describe), `generate.py` (record the set), `scripts.jsonl` (4,491 sentences), `references/` (the release voices' reference clips) |
@@ -58,6 +63,11 @@ The exact commands are in `docs/train-your-voice.md` (new voice) and the README 
   cannot be switched inside a running process. `TINY_VOCA_ESPEAK=wasm` (Node.js 20+, `npm install`) gives the
   phonemes the model was trained on; the default is the native library from `espeakng-loader`. Prepare, annotate
   and train with the same setting.
+- **The German front end has revisions.** Revision 1 (`text_de.normalize_de`) is the v0.1 model's and the default;
+  revision 2 adds `spell_de` and `respell_de`. Loaders pick the revision whose fingerprint matches the model
+  (`infer.match_frontend`, `wyoming_server.OnnxVoice`). Annotate and train with `TINY_VOCA_DE_REVISION` set to the
+  revision of the run. Any change to a rule or table of `spell_de` or `respell_de`, `denglisch_de.json` included, changes the fingerprint (raise
+  their `VERSION`): a model trained before it no longer loads with it.
 - **Splits are by sentence across all voices.** Training refuses a validation sentence that also occurs in train
   (`check_leakage`). Prepare all voices of a run in one `prepare_de.py` call.
 - **Annotation directories are identities.** A changed front end, aligner setting or input needs a new
@@ -67,7 +77,9 @@ The exact commands are in `docs/train-your-voice.md` (new voice) and the README 
 - **The AI-generated mark must stay.** `infer.py` calls `synthesize(..., mark=True)`, `export.py` builds the mark
   into the ONNX graph, and `tests/test_watermark.py` checks both. `scripts/export_sherpa.py` wraps the released
   graph unchanged, and `scripts/check_sherpa.py` checks the mark in sherpa-onnx's output. `vocos.py` resynthesises the
-  audio, so it adds the mark again before its inverse STFT; `tests/test_vocos.py` checks that. It is the provider duty under Article 50(2) of
+  audio, so it adds the mark again before its inverse STFT; `tests/test_vocos.py` checks that. Every path takes the
+  mark's level from `watermark.mark_gain` (louder for utterances under two seconds, so short replies with their
+  leading silence cut stay detectable); a new path must too. It is the provider duty under Article 50(2) of
   the EU AI Act. Do not add an option to turn it off.
 - **Defaults point at a GPU.** `train` and `annotate` default to `--device cuda` (also for ROCm builds). Pass
   `--device cpu` on machines without one. `voice-design/probe.py` and `generate.py` need the GPU (`cuda:0`).

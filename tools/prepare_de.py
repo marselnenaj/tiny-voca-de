@@ -41,7 +41,10 @@ import soundfile as sf
 SPLIT_SIZES = {"validation": 120, "test": 80}   # per speaker
 FOLDER_SPLITS = {"validation": (0.04, 120), "test": (0.03, 80)}   # share of the folder sentences, at most this many, at least 2
 AUDIO_SUFFIXES = (".wav", ".flac", ".ogg", ".mp3")
-MIN_SECONDS, MAX_SECONDS = 1.0, 20.0
+# Short answers ("Hm.", "Ja.", "Okay?") are part of a conversation; training needs at least MIN_FRAMES (0.34 s).
+MIN_SECONDS, MAX_SECONDS = 0.4, 20.0
+# The speaking-rate check needs a few letters to mean anything; "Hm." or "Pfff." are sounds, not letters.
+RATE_CHECK_LETTERS = 8
 TARGET_RMS_DB, PEAK_DB = -20.0, -1.0
 # pYIN pitch resolution in semitones. Upstream uses librosa's default 0.1; its dense
 # Viterbi makes that about 12x slower (31 s vs 2.5 s for 15 s of speech), so this
@@ -228,7 +231,7 @@ def work(job):
         if not MIN_SECONDS <= seconds <= MAX_SECONDS:
             raise ValueError(f"duration {seconds:.2f}s outside limits")
         letters = len(re.findall(r"[A-Za-zÄÖÜäöüß]", text))
-        if not 5 <= letters / seconds <= 25:
+        if letters >= RATE_CHECK_LETTERS and not 5 <= letters / seconds <= 25 or letters / seconds > 25:
             raise ValueError(f"implausible speaking rate {letters / seconds:.1f} letters/s")
         frames = math.ceil(len(wave) / c.hop)
         if not MIN_FRAMES <= frames <= c.max_frames:

@@ -11,7 +11,7 @@ from pathlib import Path
 import torch
 from torch.nn.utils.rnn import pad_sequence
 
-from .text import PHONE_IDS, SYMBOL_TO_ID, VOWELS, frontend_fingerprint
+from .text import PARALINGUISTIC_IDS, PHONE_IDS, SYMBOL_TO_ID, VOWELS, frontend_fingerprint
 
 VOWEL_IDS = frozenset(SYMBOL_TO_ID[v] for v in VOWELS)
 
@@ -74,12 +74,16 @@ class AnnotatedDataset:
                 raise ValueError(f"token/duration length mismatch: {row['id']}")
             if sum(row["durations"]) != row["frames"] or min(row["durations"]) < 0:
                 raise ValueError(f"durations do not cover the frames exactly: {row['id']}")
-            if any(d < 1 for t, d in zip(row["tokens"], row["durations"]) if t in PHONE_IDS):
+            if any(d < 1 for t, d in zip(row["tokens"], row["durations"]) if t in PHONE_IDS or t in PARALINGUISTIC_IDS):
                 raise ValueError(f"phoneme without frames: {row['id']}")
             if not 0 < len(row["tokens"]) <= config.max_tokens or not 0 < row["frames"] <= config.max_frames:
                 raise ValueError(f"utterance exceeds model limits: {row['id']}")
             if max(row["tokens"]) >= config.vocab_size or min(row["tokens"]) < 1 or row["speaker"] not in config.speakers:
                 raise ValueError(f"invalid token or speaker: {row['id']}")
+            if config.styles:
+                style_name = row.get("style", config.styles[0])
+                if style_name not in config.styles:
+                    raise ValueError(f"invalid style {style_name!r}: {row['id']}")
         ids = [r["id"] for r in self.rows]
         if len(ids) != len(set(ids)):
             raise ValueError("duplicate IDs in manifest")
@@ -112,16 +116,18 @@ class AnnotatedDataset:
             raise ValueError("non-finite features")
         pitch, trusted = continuous_pitch(stored["prosody"][:, 0], stored["prosody"][:, 1])
         voiced = stored["prosody"][:, 1]
-        if self.voiced_vowels:
+        style_name = row.get("style", c.styles[0] if c.styles else "neutral")
+        if self.voiced_vowels and style_name != "whisper":
             # The pitch tracker misses low, creaky vowels (12% of M2's vowel frames),
             # and a model trained on those labels drops whole vowels. A vowel is voiced
-            # by definition: mark its frames voiced. Their pitch stays interpolated and
-            # untrusted, so the pitch loss still ignores what the tracker did not measure.
+            # by definition: mark its frames voiced (except in whisper style). Their pitch
+            # stays interpolated and untrusted, so the pitch loss still ignores what the tracker did not measure.
             vowel = torch.repeat_interleave(torch.tensor([t in VOWEL_IDS for t in row["tokens"]]), torch.tensor(row["durations"]))
             voiced = torch.maximum(voiced, vowel.to(voiced.dtype))
         item = {
             "tokens": torch.tensor(row["tokens"], dtype=torch.long), "stress": torch.tensor(row["stress"], dtype=torch.long),
             "durations": torch.tensor(row["durations"], dtype=torch.long), "speaker": c.speakers.index(row["speaker"]),
+            "style": c.styles.index(style_name) if c.styles else 0,
             "wave": stored["wave"], "mel": stored["mel"],
             # Continuous log pitch, voiced flag, normalized log energy.
             "prosody": torch.stack((pitch, voiced, (stored["prosody"][:, 2] - c.energy_mean) / c.energy_scale), dim=-1),
@@ -138,6 +144,7 @@ def collate(items, device="cpu"):
     batch["token_lengths"] = torch.tensor([x["tokens"].numel() for x in items], device=device)
     batch["frame_lengths"] = torch.tensor([x["mel"].shape[0] for x in items], device=device)
     batch["speakers"] = torch.tensor([x["speaker"] for x in items], device=device)
+    batch["styles"] = torch.tensor([x.get("style", 0) for x in items], device=device)
     return batch
 
 

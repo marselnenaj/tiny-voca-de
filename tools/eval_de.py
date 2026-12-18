@@ -4,7 +4,8 @@ listening, plus a Whisper round trip (faster-whisper small, German) for WER.
     TINY_VOCA_FRONTEND=de python tools/eval_de.py --checkpoint runs/de/inference.pt \
         --out eval-audio --report runs/de/eval
 
-Writes <out>/de-tinyvoca-<step>-<voice>-<n>.ogg (n = shootout sentence 1-3) and
+Writes <out>/de-tinyvoca-<step>-<voice>-<n>.ogg (n = shootout sentence 1-3),
+<out>/de-tinyvoca-<step>-<voice>-denglisch-<n>.ogg (sentences with English words) and
 <report>/eval-<step>.json. With --watch it waits for new numbered checkpoints
 (step-*.pt) in a run directory and evaluates each once.
 """
@@ -40,6 +41,14 @@ EXTRA = (
     "Die Schrift ist jetzt etwas schmaler, damit der Titel in eine Zeile passt.",
 )
 
+# English words in German sentences (front end revision 2); scored apart so wer_by_voice stays comparable.
+DENGLISCH = (
+    "Die Headline im Header ist zu groß, und der Footer braucht mehr Padding.",
+    "Beim Hover wird die Card heller, im Darkmode bleibt der Background dunkel.",
+    "Ich habe das Mockup gestern gelauncht und den Link im Chat geshared.",
+    "Das Update kommt nach dem Meeting, das Feedback war echt nice.",
+)
+
 _WORD = re.compile(r"[\wäöüß]+")
 
 
@@ -72,7 +81,7 @@ def evaluate(checkpoint, out, report, asr, device="cpu"):
     rate = model.config.sample_rate
     results = []
     for voice in model.config.speakers:
-        for group, texts in (("shootout", SHOOTOUT), ("extra", EXTRA)):
+        for group, texts in (("shootout", SHOOTOUT), ("extra", EXTRA), ("denglisch", DENGLISCH)):
             for number, text in enumerate(texts, 1):
                 started = time.perf_counter()
                 with torch.no_grad():
@@ -81,8 +90,9 @@ def evaluate(checkpoint, out, report, asr, device="cpu"):
                 wave = wave.numpy()
                 record = {"voice": voice, "group": group, "n": number, "text": text,
                           "audio_seconds": round(len(wave) / rate, 2), "rtf": round(seconds / max(len(wave) / rate, 1e-6), 4)}
-                if group == "shootout":
-                    name = f"de-tinyvoca-{step}-{voice.lower()}-{number}.ogg"
+                if group in ("shootout", "denglisch"):
+                    suffix = "" if group == "shootout" else "-denglisch"
+                    name = f"de-tinyvoca-{step}-{voice.lower()}{suffix}-{number}.ogg"
                     to_ogg(wave, rate, Path(out) / name)
                     record["file"] = name
                 if asr is not None:
@@ -94,12 +104,17 @@ def evaluate(checkpoint, out, report, asr, device="cpu"):
                 results.append(record)
     summary = {}
     for voice in model.config.speakers:
-        scored = [r["wer"] for r in results if r["voice"] == voice and "wer" in r]
+        scored = [r["wer"] for r in results if r["voice"] == voice and "wer" in r and r["group"] != "denglisch"]
         summary[voice] = round(float(np.mean(scored)), 4) if scored else None
-    output = {"checkpoint": str(checkpoint), "step": step, "wer_by_voice": summary, "samples": results}
+    english = {}
+    for voice in model.config.speakers:
+        scored = [r["wer"] for r in results if r["voice"] == voice and "wer" in r and r["group"] == "denglisch"]
+        english[voice] = round(float(np.mean(scored)), 4) if scored else None
+    output = {"checkpoint": str(checkpoint), "step": step, "wer_by_voice": summary, "wer_denglisch_by_voice": english,
+              "samples": results}
     Path(report).mkdir(parents=True, exist_ok=True)
     (Path(report) / f"eval-{step}.json").write_text(json.dumps(output, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
-    print(json.dumps({"step": step, "wer_by_voice": summary}), flush=True)
+    print(json.dumps({"step": step, "wer_by_voice": summary, "wer_denglisch_by_voice": english}), flush=True)
     return output
 
 

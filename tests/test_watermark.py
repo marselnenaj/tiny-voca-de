@@ -55,5 +55,20 @@ class WatermarkTest(unittest.TestCase):
         self.assertFalse(detect(np.random.default_rng(0).standard_normal(4 * SAMPLE_RATE))[0])
 
 
+    def test_short_utterances_carry_a_louder_mark(self):
+        db = lambda seconds: 20 * float(torch.log10(watermark.mark_gain(seconds * SAMPLE_RATE)))
+        self.assertAlmostEqual(db(0.4), watermark.LEVEL_DB + watermark.BOOST_DB, places=4)
+        self.assertAlmostEqual(db(1.5), watermark.LEVEL_DB + watermark.BOOST_DB / 2, places=4)
+        self.assertAlmostEqual(db(5.0), watermark.LEVEL_DB, places=4)
+        gains = watermark.mark_gain(torch.tensor([0.4, 5.0]) * SAMPLE_RATE)       # one per row of a batch
+        self.assertGreater(float(gains[0]), float(gains[1]))
+
+    def test_a_clip_shorter_than_two_blocks_is_scored(self):
+        clip = self.marked[:int(1.6 * watermark.BLOCK)]
+        self.assertGreater(watermark.score(clip), 0.0)
+        self.assertEqual(watermark.score(clip[:int(1.4 * watermark.BLOCK)]), 0.0)          # under MIN_BLOCKS
+        self.assertFalse(detect(np.random.default_rng(1).standard_normal(int(1.6 * watermark.BLOCK)))[0])
+
+
 if __name__ == "__main__":
     unittest.main()

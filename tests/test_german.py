@@ -47,6 +47,29 @@ class GermanTextTests(unittest.TestCase):
                      f"print(json.dumps([sentences(finished(t)) for t in {list(cases)!r}]))")
         self.assertEqual(out, list(cases.values()))
 
+    def test_a_short_answer_before_a_comma_ends_with_a_full_stop(self):
+        cases = {
+            "Mach ich, ich vergrößere die Überschrift.": ["Mach ich.", "ich vergrößere die Überschrift."],
+            "Alles klar, das kommt gleich. Erledigt, der Link ist drin": ["Alles klar.", "das kommt gleich.",
+                                                                          "Erledigt.", "der Link ist drin."],
+            "Mach ich, sobald du willst.": ["Mach ich, sobald du willst."],
+            "Gerne, wenn du magst.": ["Gerne, wenn du magst."],
+            "Ja, das stimmt.": ["Ja, das stimmt."],
+            "Mach ich gern, danke.": ["Mach ich gern, danke."],
+        }
+        code = ("import json; from tiny_voca.textsplit import sentences, finished, Chunker\n"
+                "def fed(t, n):\n"
+                "    c = Chunker(); out = []\n"
+                "    for i in range(0, len(t), n): out += c.feed(t[i:i + n])\n"
+                "    return out + c.close()\n"
+                f"cases = {list(cases)!r}\n"
+                "print(json.dumps([[sentences(finished(t))] + [fed(t, n) for n in (1, 4, len(t))] for t in cases]))")
+        for (text, expected), (whole, *streamed) in zip(cases.items(), german(code)):
+            self.assertEqual(whole, expected, text)
+            for pieces in streamed:                    # streaming cuts a first clause off ("Ja,"), with its comma
+                self.assertEqual(" ".join(pieces), " ".join(expected), text)
+                self.assertEqual(pieces[0], expected[0] if len(expected) > 1 else text.split(", ")[0] + ",", text)
+
 
 PIECES = ["ich schreibe einen kürzeren Titel", "durch den Wald", "Alles klar ich mache die Schrift etwas größer"]
 EXPECTED = ["_ɪ_ç ʃ_r_ˈaɪ_b_ə _ˌaɪ_n_ə_n k_ˈy_ɾ_ts_ə_r_ə_n t_ˈiː_t_ə_l", "d_ʊɐ_ç d_eː_n v_ˈa_l_t",
@@ -62,6 +85,23 @@ class GermanPhonemeTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("node") and (ROOT / "node_modules" / "espeak-ng").is_dir(), "needs node and npm install")
     def test_the_training_build(self):
         self.assertEqual(german(ASK, TINY_VOCA_ESPEAK="wasm"), EXPECTED)
+
+    def test_load_model_auto_matches_german_revision(self):
+        code = (
+            "import json, tempfile; from pathlib import Path\n"
+            "from tiny_voca.config import Config\n"
+            "from tiny_voca.model import TinyVoca\n"
+            "from tiny_voca.text import de_revision, set_de_revision\n"
+            "from tiny_voca.train import export_model\n"
+            "from tiny_voca.infer import load_model\n"
+            "c = Config(speakers=('DE-F',), vocab_size=62, channels=32, heads=2, feedforward=64, encoder_layers=1, prosody_layers=1, acoustic_layers=1, predictor_channels=16)\n"
+            "with tempfile.TemporaryDirectory() as d:\n"
+            "    p = Path(d) / 'v2.pt'\n"
+            "    set_de_revision(2); export_model(TinyVoca(c).eval(), p, 1, 'ann')\n"
+            "    set_de_revision(1); load_model(p)\n"
+            "    print(json.dumps(de_revision()))\n"
+        )
+        self.assertEqual(german(code), 2)
 
 
 if __name__ == "__main__":

@@ -218,7 +218,8 @@ class LongTextTests(unittest.TestCase):
             export_model(network, root / "model.pt", 1, "test")
             for text in ("こんにちは、世界。", "XD"):
                 said = io.StringIO()
-                arguments = ["tiny-voca-speak", "--checkpoint", str(root / "model.pt"), "--text", text, "--output", str(root / "out.wav")]
+                arguments = ["tiny-voca-speak", "--checkpoint", str(root / "model.pt"), "--text", text, "--output", str(root / "out.wav"),
+                             "--no-vocos"]
                 with patch("sys.argv", arguments), contextlib.redirect_stderr(said), self.assertRaises(SystemExit) as stopped:
                     infer.main()
                 self.assertEqual(stopped.exception.code, 1)

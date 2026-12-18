@@ -1,4 +1,4 @@
-# Changed for tiny-voca-de: the German front end (TINY_VOCA_FRONTEND=de, the default here). Original: tiny-voca by n4ze3m (Apache-2.0).
+# Changed for tiny-voca-de: the German front end (TINY_VOCA_FRONTEND=de, the default here) and its revision 2 (spell_de, respell_de). Original: tiny-voca by n4ze3m (Apache-2.0).
 """English front end: text -> phoneme tokens with a stress feature.
 
 The same code runs during annotation, training-set preparation and inference,
@@ -31,6 +31,7 @@ and has a regression test for it.
 """
 
 from dataclasses import dataclass
+import functools
 import hashlib
 import json
 import os
@@ -47,6 +48,14 @@ FRONTEND_VARIABLE = "TINY_VOCA_FRONTEND"
 _frontend = os.environ.get(FRONTEND_VARIABLE, "de")   # tiny-voca-de: German by default
 if _frontend not in FRONTENDS:
     raise ValueError(f"{FRONTEND_VARIABLE} must be one of {FRONTENDS}, not {_frontend!r}")
+# Revisions of the German front end: 1 is the v0.1 model's (text_de.normalize_de, eSpeak as it is); 2 writes every
+# number out with spell_de, respells English words and st/sp compounds (respell_de) and keeps one main stress per
+# word; 3 adds 14 human paralinguistic tokens and inline style/vocalization tags (expressive_de).
+DE_REVISIONS = (1, 2, 3)
+DE_REVISION_VARIABLE = "TINY_VOCA_DE_REVISION"
+_de_revision = int(os.environ.get(DE_REVISION_VARIABLE, "1"))
+if _de_revision not in DE_REVISIONS:
+    raise ValueError(f"{DE_REVISION_VARIABLE} must be one of {DE_REVISIONS}, not {_de_revision!r}")
 
 PAD, BOS, EOS, SP, UNK = "<pad>", "<bos>", "<eos>", "<sp>", "<unk>"
 SPECIALS = (PAD, BOS, EOS, SP, UNK)
@@ -58,10 +67,14 @@ VOWELS = ("ə", "ɐ", "ɚ", "ᵻ", "ɪ", "i", "iː", "ɛ", "æ", "ʌ", "ɑː", "
           "ɑːɹ", "ɔːɹ", "oːɹ", "ɪɹ", "ɛɹ", "ʊɹ", "aɪɚ", "aɪə", "əl", "n̩")
 PHONES = CONSONANTS + VOWELS
 # Append-only: changing the order or removing a symbol invalidates checkpoints.
-SYMBOLS = SPECIALS + PUNCTUATION + PHONES
+BASE_SYMBOLS = SPECIALS + PUNCTUATION + PHONES
+PARALINGUISTICS = ()
+PARALINGUISTIC_SET = frozenset()
+SYMBOLS = BASE_SYMBOLS
 SYMBOL_TO_ID = {symbol: index for index, symbol in enumerate(SYMBOLS)}
 PHONE_SET = frozenset(PHONES)
 PHONE_IDS = frozenset(SYMBOL_TO_ID[p] for p in PHONES) | {SYMBOL_TO_ID[UNK]}
+PARALINGUISTIC_IDS = frozenset()
 VOICELESS = frozenset(("p", "t", "k", "f", "θ", "s", "ʃ", "h", "tʃ", "ʔ"))
 VOWEL_SET = frozenset(VOWELS)
 STRESS_MARKS = {"ˈ": 1, "ˌ": 2}
@@ -86,13 +99,18 @@ _PUNCTUATION_CHARS = frozenset(PUNCTUATION)
 # Chosen at import time only, because every module copies these tables on import.
 if _frontend == "de":
     from . import text_de as _de
+    from .expressive_de import PARALINGUISTICS as _DE_PARALINGUISTICS, PARALINGUISTIC_SET as _DE_PARALINGUISTIC_SET
     _inventory = _de.inventory() or {"consonants": [], "vowels": [], "voiceless": [], "fallback": {}}
     CONSONANTS, VOWELS = tuple(_inventory["consonants"]), tuple(_inventory["vowels"])
     PHONES = CONSONANTS + VOWELS
-    SYMBOLS = SPECIALS + PUNCTUATION + PHONES
+    BASE_SYMBOLS = SPECIALS + PUNCTUATION + PHONES
+    PARALINGUISTICS = _DE_PARALINGUISTICS
+    PARALINGUISTIC_SET = _DE_PARALINGUISTIC_SET
+    SYMBOLS = BASE_SYMBOLS + PARALINGUISTICS
     SYMBOL_TO_ID = {symbol: index for index, symbol in enumerate(SYMBOLS)}
     PHONE_SET = frozenset(PHONES)
     PHONE_IDS = frozenset(SYMBOL_TO_ID[p] for p in PHONES) | {SYMBOL_TO_ID[UNK]}
+    PARALINGUISTIC_IDS = frozenset(SYMBOL_TO_ID[p] for p in PARALINGUISTICS)
     VOICELESS = frozenset(_inventory["voiceless"])
     VOWEL_SET = frozenset(VOWELS)
     FALLBACK = {key: tuple(value) for key, value in _inventory["fallback"].items()}
@@ -144,11 +162,44 @@ def _dizione():
     return dizione
 
 
+def de_revision():
+    """The revision of the German front end in use (1 or 2)."""
+    return _de_revision
+
+
+def set_de_revision(revision):
+    """Select the German front end's revision. Unlike the front end itself this can change inside a process: both
+    revisions share the German symbol table."""
+    global _de_revision
+    if revision not in DE_REVISIONS:
+        raise ValueError(f"German front end revision must be one of {DE_REVISIONS}, not {revision!r}")
+    _de_revision = revision
+
+
 def frontend_identity():
+    if _frontend == "de" and _de_revision in (2, 3):
+        from . import respell_de, spell_de
+        tables = json.dumps([respell_de.SECOND_PARTS, sorted(respell_de.NOT_COMPOUNDS), respell_de.NOT_INSIDE, respell_de.DENGLISCH,
+                             sorted(respell_de._PHRASE_ONLY), sorted(respell_de._GERMAN_WORDS), respell_de._ENDINGS,
+                             spell_de.ABBREVIATIONS, spell_de.CODES, respell_de.INTERJECTIONS], sort_keys=True, ensure_ascii=False)
+        if _de_revision == 3:
+            from . import expressive_de
+            return {"frontend_version": "de-3", "phonemizer": _de.ESPEAK_BUILD, "flags": _de.ESPEAK_FLAGS,
+                    "normalizer": "spell_de", "normalizer_version": spell_de.VERSION, "respell_version": respell_de.VERSION,
+                    "expressive_version": expressive_de.VERSION,
+                    "tables": hashlib.sha256(tables.encode()).hexdigest(), "one_main_stress": True,
+                    "voice": "de", "separator": SEPARATOR,
+                    "symbols": list(SYMBOLS), "paralinguistics": list(PARALINGUISTICS),
+                    "fallback": {key: list(value) for key, value in sorted(FALLBACK.items())}}
+        return {"frontend_version": "de-2", "phonemizer": _de.ESPEAK_BUILD, "flags": _de.ESPEAK_FLAGS,
+                "normalizer": "spell_de", "normalizer_version": spell_de.VERSION, "respell_version": respell_de.VERSION,
+                "tables": hashlib.sha256(tables.encode()).hexdigest(), "one_main_stress": True,
+                "voice": "de", "separator": SEPARATOR,
+                "symbols": list(BASE_SYMBOLS), "fallback": {key: list(value) for key, value in sorted(FALLBACK.items())}}
     if _frontend == "de":
         return {"frontend_version": "de-1", "phonemizer": _de.ESPEAK_BUILD, "flags": _de.ESPEAK_FLAGS,
                 "normalizer_version": _de.NORMALIZER_VERSION, "voice": "de", "separator": SEPARATOR,
-                "symbols": list(SYMBOLS), "fallback": {key: list(value) for key, value in sorted(FALLBACK.items())}}
+                "symbols": list(BASE_SYMBOLS), "fallback": {key: list(value) for key, value in sorted(FALLBACK.items())}}
     if _frontend == "own":
         phonemizer = _dizione()
         return {"frontend_version": phonemizer.VERSION, "phonemizer": "dizione", "symbols": list(SYMBOLS)}
@@ -248,6 +299,29 @@ def parse_espeak(output):
     return words
 
 
+@functools.lru_cache(maxsize=65536)
+def _word_ipa(word):
+    return _de.espeak_ipa(word)
+
+
+def one_main_stress(words):
+    """Every main stress of a word after its first becomes a secondary one (German front end revision 2).
+
+    eSpeak gives each part of a hyphenated word ("Bahn-steig", "Kick-off") a main stress of its own; in a German
+    compound only the first part carries it."""
+    out = []
+    for word in words:
+        seen = False
+        units = []
+        for phone, level in word:
+            if level == 1 and seen:
+                level = 2
+            seen = seen or level == 1
+            units.append((phone, level))
+        out.append(units)
+    return out
+
+
 def canonical(phone):
     """Map an eSpeak phoneme to inventory phones; ``None`` when unknown."""
     if phone in PHONE_SET:
@@ -264,12 +338,16 @@ def canonical(phone):
 
 
 def tokenize(pieces):
-    """Build the token sequence from ``(is_punctuation, value)`` pieces where a
-    text piece's value is the parsed eSpeak word list. Pure function (testable
-    without eSpeak)."""
+    """Build the token sequence from ``(kind, value)`` pieces where ``kind`` is
+    ``True`` (punctuation), ``"para"`` (paralinguistic vocalization token) or
+    ``False`` (parsed eSpeak word list). Pure function (testable without eSpeak)."""
     symbols, stress, unknown = [BOS], [0], []
-    for punctuation, value in pieces:
-        if punctuation:
+    for kind, value in pieces:
+        if kind == "para":
+            symbols.append(value)
+            stress.append(0)
+            continue
+        if kind:
             if symbols[-1] != value:  # collapse repeats such as "!!"
                 symbols.append(value)
                 stress.append(0)
@@ -290,9 +368,38 @@ def tokenize(pieces):
                     stress.append(level if index == carrier else 0)
     symbols.append(EOS)
     stress.append(0)
-    if not any(s in PHONE_SET or s == UNK for s in symbols):
+    if not any(s in PHONE_SET or s == UNK or s in PARALINGUISTIC_SET for s in symbols):
         raise NothingToPronounce("the text has nothing to pronounce")
     return Phonemized(tuple(symbols), tuple(SYMBOL_TO_ID[s] for s in symbols), tuple(stress), tuple(unknown))
+
+
+def _phonemize_de_v2_pieces(text):
+    """German revision 2 text span -> list of ``(is_punctuation, value)`` pieces."""
+    from .respell_de import respell
+    from .spell_de import spell_de
+    given = []
+    text = respell(spell_de(normalize_text(text)), _word_ipa)
+    if _de_revision == 3:
+        from .expressive_de import fix_german_pronunciation
+        text = fix_german_pronunciation(text)
+    text = re.sub(r"\]\]-(?=[^\W\d_])", "]]\ue002", re.sub(r"(?<=[^\W\d_])-\[\[", "\ue002[[", text))
+    text = re.sub(r"\[\[([^\]]*)\]\]", lambda m: given.append(m[1]) or f" \ue000{len(given) - 1}\ue001 ", text)
+    parts = list(chunks(normalize_text(text)))
+    segments = [[(seg.startswith("\ue000"), seg.strip()) for seg in re.split(r"(\ue000\d+\ue001)", piece) if seg.strip()]
+                for punctuation, piece in parts if not punctuation]
+    ipas = iter(_de.espeak_ipa_many([seg.strip("\ue002 ") for piece in segments for placeholder, seg in piece
+                                     if not placeholder]))
+
+    def joined(piece):
+        out = ""
+        for i, (placeholder, seg) in enumerate(piece):
+            ipa = given[int(seg[1:-1])] if placeholder else next(ipas)
+            glue = seg.startswith("\ue002") or i > 0 and piece[i - 1][1].endswith("\ue002")
+            out += ("_" if glue else " ") + ipa if out else ipa
+        return out
+    said = iter([joined(piece) for piece in segments])
+    return [(True, piece) if punctuation else (False, one_main_stress(parse_espeak(next(said))))
+            for punctuation, piece in parts]
 
 
 def phonemize(text):
@@ -301,6 +408,24 @@ def phonemize(text):
     if _frontend == "own":
         return tokenize(_dizione().pieces(text))
     pieces = []
+    if _frontend == "de" and _de_revision == 3:
+        from .expressive_de import extract_paralinguistic_placeholders, extract_style
+        _, cleaned = extract_style(text)
+        marked, paras = extract_paralinguistic_placeholders(cleaned)
+        if not paras:
+            if not marked.strip():
+                raise NothingToPronounce("the text has nothing to pronounce")
+            return tokenize(_phonemize_de_v2_pieces(marked))
+        for seg in re.split(r"(\ue003\d+\ue004)", marked):
+            if not seg or not seg.strip():
+                continue
+            if seg.startswith("\ue003") and seg.endswith("\ue004"):
+                pieces.append(("para", paras[int(seg[1:-1])]))
+            else:
+                pieces.extend(_phonemize_de_v2_pieces(seg))
+        return tokenize(pieces)
+    if _frontend == "de" and _de_revision == 2:
+        return tokenize(_phonemize_de_v2_pieces(text))
     if _frontend == "de":
         text = _de.normalize_de(normalize_text(text))
         parts = list(chunks(normalize_text(text)))

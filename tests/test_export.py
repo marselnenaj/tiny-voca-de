@@ -1,4 +1,4 @@
-# Changed for tiny-voca-de: the exported audio carries the AI-generated mark. Original: tiny-voca by n4ze3m (Apache-2.0).
+# Changed for tiny-voca-de: the exported audio carries the AI-generated mark; the Vocos post-filter in the graph. Original: tiny-voca by n4ze3m (Apache-2.0).
 import tempfile
 import unittest
 from pathlib import Path
@@ -7,9 +7,12 @@ import numpy as np
 import torch
 
 from tiny_voca.config import Config
-from tiny_voca.export import Exportable, export
+from tiny_voca.export import Exportable, VocosGraph, export
 from tiny_voca.model import TinyVoca
 from tiny_voca.text import PHONE_IDS
+from tiny_voca.vocos import Vocos
+
+from test_vocos import filterbank, speechlike
 
 
 def small_model():
@@ -63,6 +66,43 @@ class ExportTest(unittest.TestCase):
                                               "speed": one(1.0), "pitch_shift": one(0.0), "pitch_range": one(1.0), "noise": noise})
                 self.assertEqual(audio.shape, tuple(reference.shape))
                 self.assertLess(float(np.abs(audio - reference.numpy()).max()), 2e-2 * float(reference.abs().max()))
+
+
+    def test_post_filter_in_the_graph_matches_vocos(self):
+        torch.manual_seed(0)
+        vocos = Vocos(filterbank(), dim=32, layers=2).eval()
+        with torch.no_grad():
+            vocos.head.out.bias.zero_()
+            for samples in (256 * 3, 256 * 5, 24000 // 256 * 256):        # reflect padding needs more than 512
+                x = speechlike(1.0)[:, :samples]
+                reference = vocos(x)
+                self.assertLess(float((VocosGraph(vocos)(x) - reference).abs().max()), 1e-4 * float(reference.abs().max()))
+
+    def test_onnx_with_post_filter(self):
+        try:
+            import onnxruntime as ort
+        except ImportError:
+            self.skipTest("onnxruntime is not installed")
+        model = small_model()
+        torch.manual_seed(0)
+        vocos = Vocos(filterbank(), dim=32, layers=2).eval()
+        with torch.no_grad():
+            vocos.head.out.bias.zero_()
+        with tempfile.TemporaryDirectory() as directory:
+            path = export(model, Path(directory) / "model.onnx", external_noise=True, vocos=vocos)
+            session = ort.InferenceSession(str(path), providers=["CPUExecutionProvider"])
+            for length in (5, 40):
+                tokens, stress = utterance(length)
+                reference, lengths, _ = model.synthesize(tokens, stress, torch.tensor([length]), torch.tensor([1]), mark=True)
+                noise = np.zeros((1, model.config.hop * model.config.max_frames), dtype=np.float32)
+                noise[0, :int(lengths[0])] = torch.randn(int(lengths[0]), generator=torch.Generator().manual_seed(0)).numpy()
+                one = lambda value: np.array([value], dtype=np.float32)
+                audio, _ = session.run(None, {"tokens": tokens.numpy(), "stress": stress.numpy(), "voice": np.array([1]),
+                                              "speed": one(1.0), "pitch_shift": one(0.0), "pitch_range": one(1.0), "noise": noise})
+                with torch.no_grad():
+                    expected = vocos(reference.float()).numpy()
+                self.assertEqual(audio.shape, expected.shape)
+                self.assertLess(float(np.abs(audio - expected).max()), 2e-2 * float(np.abs(expected).max()))
 
 
 if __name__ == "__main__":

@@ -52,15 +52,16 @@ class TrainingSystem(nn.Module):
         waveform target does.
         """
         m, c = self.model, self.model.config
-        hidden, token_mask = m.encode(batch["tokens"], batch["stress"], batch["token_lengths"], batch["speakers"])
+        styles = batch.get("styles") if c.styles else None
+        hidden, token_mask = m.encode(batch["tokens"], batch["stress"], batch["token_lengths"], batch["speakers"], styles=styles)
         output = m.duration(hidden, token_mask).float()
         # Length is learned only where a token has frames; whether a pause-capable
         # token has any is a separate yes/no target.
         present = batch["durations"] > 0
         duration = masked_mean((output[..., 0] - torch.log1p(batch["durations"].float())).square(), token_mask & present)
-        pausable = token_mask & ~m.phone_tokens[batch["tokens"]]
+        pausable = token_mask & ~m.phone_tokens[batch["tokens"]] & ~m.paralinguistic_tokens[batch["tokens"]]
         pause = masked_mean(F.binary_cross_entropy_with_logits(output[..., 1], present.float(), reduction="none"), pausable)
-        frames, frame_mask, lengths = m.expand(hidden, batch["durations"], token_mask, batch["speakers"])
+        frames, frame_mask, lengths = m.expand(hidden, batch["durations"], token_mask, batch["speakers"], styles=styles)
         if not torch.equal(lengths, batch["frame_lengths"]):
             raise ValueError("durations do not sum to the acoustic frame count")
         prosody_hidden, prediction = m.predict_prosody(frames, frame_mask)
@@ -343,6 +344,8 @@ def main():
     parser.add_argument("--recorded-voicing", action="store_true", help="Use the pitch tracker's voicing as it is, "
                         "without marking vowel frames voiced")
     parser.add_argument("--no-preload", action="store_true", help="Load feature files lazily instead of before the first step")
+    parser.add_argument("--expressive-repeat", type=int, default=1,
+                        help="Repeat non-neutral or paralinguistic utterances this many times in the sampling pool")
     args = parser.parse_args()
     if min(args.steps, args.batch_frames, args.max_batch, args.save_every, args.keep_every, args.log_every, args.crops, args.gan_ramp) < 1:
         parser.error("steps, batch limits and intervals must be positive")
@@ -386,6 +389,15 @@ def main():
     if not args.no_preload:
         train.preload(pool)
         validation.preload(validation_indices)
+    if args.expressive_repeat > 1:
+        from .text import PARALINGUISTIC_IDS
+        extra = []
+        for idx in pool:
+            row = train.rows[idx]
+            is_expr = (row.get("style", "neutral") != "neutral") or any(t in PARALINGUISTIC_IDS for t in row["tokens"])
+            if is_expr:
+                extra.extend([idx] * (args.expressive_repeat - 1))
+        pool = pool + extra
     system, critics = TrainingSystem(c).to(args.device), Discriminators().to(args.device)
     count = sum(p.numel() for p in system.model.parameters())
     if count > 5_000_000:
@@ -414,11 +426,17 @@ def main():
                              "(branch with --init-from and --new-data to fine-tune on new annotations)")
         mine, theirs = c.to_dict(), dict(state["config"])
         if voices_may_change:
-            mine.pop("speakers")
-            theirs.pop("speakers")
+            mine.pop("speakers", None)
+            theirs.pop("speakers", None)
+            mine.pop("styles", None)
+            theirs.pop("styles", None)
+            # Allow vocab_size to grow (append-only paralinguistic tokens) when branching.
+            if theirs.get("vocab_size", 0) <= mine.get("vocab_size", 0):
+                mine.pop("vocab_size", None)
+                theirs.pop("vocab_size", None)
         if theirs != mine:
             raise ValueError("checkpoint was trained with a different model configuration"
-                             + ("" if voices_may_change else " (only the voice list may differ, and only with --init-from)"))
+                             + ("" if voices_may_change else " (only the voice/style list may differ, and only with --init-from)"))
     if args.resume:
         state = torch.load(args.resume, map_location=args.device, weights_only=True)
         compatible(state, "resumed")

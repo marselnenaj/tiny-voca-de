@@ -1,0 +1,334 @@
+{
+ "about": "Cases for respell_de (src/tiny_voca/respell_de.py), the respelling step of the German front end revision 2. Every port must give exactly these outputs. \"ipa\" holds eSpeak NG's answers for the compound words (training build, --sep=_ --ipa -v de); a port asks its own eSpeak and must get the same. English words given as phonemes come from src/tiny_voca/denglisch_de.json, which every port reads as it is.",
+ "ipa": {
+  "Bahnsteig": "b_ˈɑː_n_s_t_aɪ_k",
+  "Hauptstadt": "h_ˈaʊ_p_t_s_t_a_t",
+  "Viertelstunde": "f_ˈiː_ɾ_t_ə_l_s_t_ʊ_n_d_ə",
+  "Arbeitsspeicher": "_ˈa_ɾ_b_aɪ_t_s_p_aɪ_ç_ɜ",
+  "Haltestelle": "h_ˈa_l_t_ɛ_ʃ_t_ɛ_l_ə",
+  "Verstanden": "f_ɛ_ɾ_ʃ_t_ˈa_n_d_ə_n",
+  "Fenster": "f_ˈɛ_n_s_t_ɜ",
+  "Schwester": "ʃ_v_ˈɛ_s_t_ɜ",
+  "Transport": "t_ɾ_a_n_s_p_ˈɔ_ɾ_t",
+  "Landstraße": "l_ˈa_n_d_s_t_ɾ_ɑː_s_ə",
+  "Stadtstraße": "ʃ_t_ˈa_t_s_t_ɾ_ɑː_s_ə"
+ },
+ "cases": [
+  [
+   "Der Bahnsteig in der Hauptstadt.",
+   "Der Bahn-steig in der Haupt-stadt."
+  ],
+  [
+   "Eine Viertelstunde.",
+   "Eine Viertel-stunde."
+  ],
+  [
+   "Mehr Arbeitsspeicher.",
+   "Mehr Arbeits-speicher."
+  ],
+  [
+   "Die Haltestelle.",
+   "Die Haltestelle."
+  ],
+  [
+   "Verstanden.",
+   "Verstanden."
+  ],
+  [
+   "Am Fenster sitzt meine Schwester.",
+   "Am Fenster sitzt meine Schwester."
+  ],
+  [
+   "Der Transport.",
+   "Der Transport."
+  ],
+  [
+   "Die Landstraße.",
+   "Die Land-straße."
+  ],
+  [
+   "Die Stadtstraße.",
+   "Die Stadt-straße."
+  ],
+  [
+   "Das Meeting wurde gerade gecancelt.",
+   "Das Mieting wurde gerade gekänßelt."
+  ],
+  [
+   "Hast du kurz Zeit für einen Call?",
+   "Hast du kurz Zeit für einen Kohl?"
+  ],
+  [
+   "Nach dem Update startet die App nicht mehr.",
+   "Nach dem Apdeht startet die Äpp nicht mehr."
+  ],
+  [
+   "Ich hab das gestern upgedatet.",
+   "Ich hab das gestern app-gedehtet."
+  ],
+  [
+   "Kannst du das updaten?",
+   "Kannst du das apdehten?"
+  ],
+  [
+   "Das hat sie geliked.",
+   "Das hat sie gelaikt."
+  ],
+  [
+   "Hast du das gestreamt?",
+   "Hast du das [[ɡ_ə_s_t_ɾ_ˈiː_m_t]]?"
+  ],
+  [
+   "Lass uns das im Sprint Review besprechen.",
+   "Lass uns das im [[s_p_ɾ_ˈɪ_n_t]] Riwju besprechen."
+  ],
+  [
+   "Kannst du das committen?",
+   "Kannst du das [[k_ɔ_m_ˈɪ_t_ə_n]]?"
+  ],
+  [
+   "Die Work-Life-Balance stimmt.",
+   "Die Wörk-laif-bällens stimmt."
+  ],
+  [
+   "Thank you!",
+   "ßänk juh!"
+  ],
+  [
+   "Happy Birthday!",
+   "Häppi Börsdeh!"
+  ],
+  [
+   "Ich bin on my way.",
+   "Ich bin onn mai weh."
+  ],
+  [
+   "Let's go!",
+   "Letts goh!"
+  ],
+  [
+   "Okay, cool.",
+   "Ohkeh, kuhl."
+  ],
+  [
+   "Ich hab das gepostet.",
+   "Ich hab das gepohstet."
+  ],
+  [
+   "Die Post ist da.",
+   "Die Post ist da."
+  ],
+  [
+   "Die Daten sind weg.",
+   "Die Daten sind weg."
+  ],
+  [
+   "Der Start war gut.",
+   "Der Start war gut."
+  ],
+  [
+   "Der Ofen ist heiß.",
+   "Der Ofen ist heiß."
+  ],
+  [
+   "Die Branche wächst.",
+   "Die Branche wächst."
+  ],
+  [
+   "Not macht erfinderisch.",
+   "Not macht erfinderisch."
+  ],
+  [
+   "Wie ist die Note?",
+   "Wie ist die Note?"
+  ],
+  [
+   "Das ist fair.",
+   "Das ist fair."
+  ],
+  [
+   "Ich bin im Home Office.",
+   "Ich bin im Hohm Offis."
+  ],
+  [
+   "Wir chatten später.",
+   "Wir tschätten später."
+  ],
+  [
+   "Hmm, lass mich überlegen.",
+   "[[h_m]], lass mich überlegen."
+  ],
+  [
+   "Hmmm.",
+   "[[h_m]]."
+  ],
+  [
+   "Hm.",
+   "[[h_m]]."
+  ],
+  [
+   "Mhm, verstehe.",
+   "[[m_h_m]], verstehe."
+  ],
+  [
+   "Haha, echt jetzt?",
+   "Ha-Ha, echt jetzt?"
+  ],
+  [
+   "Hahaha!",
+   "Ha-Ha-Ha!"
+  ],
+  [
+   "Hihi.",
+   "Hie-Hie."
+  ],
+  [
+   "Hehe.",
+   "He-He."
+  ],
+  [
+   "Pfff, keine Ahnung.",
+   "[[p_f]], keine Ahnung."
+  ],
+  [
+   "Psst!",
+   "[[p_s_t]]!"
+  ],
+  [
+   "Aha!",
+   "A-ha!"
+  ],
+  [
+   "Juhu, Wochenende!",
+   "Ju-hu, Wochenende!"
+  ],
+  [
+   "Ups.",
+   "Upps."
+  ],
+  [
+   "Hey, wie geht's?",
+   "Hej, wie geht's?"
+  ],
+  [
+   "Ähm, also.",
+   "Ähm, also."
+  ],
+  [
+   "Puh.",
+   "Puh."
+  ],
+  [
+   "Die Headline ist größer.",
+   "Die [[h_ˈɛ_d_l_aɪ_n]] ist größer."
+  ],
+  [
+   "Zwei Headlines und drei Cards.",
+   "Zwei [[h_ˈɛ_d_l_aɪ_n_s]] und drei [[k_ˈɑː_ɾ_t_s]]."
+  ],
+  [
+   "Wir haben es gelauncht.",
+   "Wir haben es [[ɡ_ə_l_ˈɔ_n_ʃ_t]]."
+  ],
+  [
+   "Die Gamerin spielt.",
+   "Die [[ɡ_ˈeː_m_ə_r_ɪ_n]] spielt."
+  ],
+  [
+   "Wir müssen das refactoren.",
+   "Wir müssen das [[r_ɪ_f_ˈɛ_k_t_ɜ_n]]."
+  ],
+  [
+   "Ein Fake-News-Post.",
+   "Ein [[f_ˈeː_k_n_j_ˈuː_s]]-Post."
+  ],
+  [
+   "Das frische Brot.",
+   "Das frische Brot."
+  ],
+  [
+   "Die Tablette hilft.",
+   "Die Tablette hilft."
+  ],
+  [
+   "Das Gift wirkt.",
+   "Das Gift wirkt."
+  ],
+  [
+   "Beim Hover wird die Card heller.",
+   "Beim [[h_ˈɔ_v_ɜ]] wird die [[k_ˈɑː_ɾ_t]] heller."
+  ],
+  [
+   "Er hat den Post geshared.",
+   "Er hat den Post [[ɡ_ə_ʃ_ˈɛː_ɾ_t]]."
+  ],
+  [
+   "Die Fitness.",
+   "Die [[f_ˈɪ_t_n_ə_s]]."
+  ],
+  [
+   "Er hat das gestylt.",
+   "Er hat das [[ɡ_ə_s_t_ˈaɪ_l_t]]."
+  ],
+  [
+   "Wir müssen das upgraden.",
+   "Wir müssen das [[ˈa_p_ɡ_ɾ_eː_d_ə_n]]."
+  ],
+  [
+   "Die Follow-ups.",
+   "Die Folloh-apps."
+  ],
+  [
+   "Das Software-Problem.",
+   "Das [[s_ˈɔ_f_t_v_ɛː_ɾ]]-Problem."
+  ],
+  [
+   "Ich habe das Feature gelaunched.",
+   "Ich habe das Fietscher [[ɡ_ə_l_ˈɔ_n_ʃ_t]]."
+  ],
+  [
+   "Das gelaunchte Feature.",
+   "Das [[ɡ_ə_l_ˈɔ_n_ʃ_t_ə]] Fietscher."
+  ],
+  [
+   "Hast du das gepushed?",
+   "Hast du das [[ɡ_ə_p_ˈʊ_ʃ_t]]?"
+  ],
+  [
+   "Das Update ist geupdated.",
+   "Das Apdeht ist geapdehtet."
+  ],
+  [
+   "Ich debugge das, er hat es committet.",
+   "Ich dibagge das, er hat es [[k_ɔ_m_ˈɪ_t_ə_t]]."
+  ],
+  [
+   "Wir bloggen und shoppen.",
+   "Wir [[b_l_ˈɔ_ɡ_ə_n]] und schoppen."
+  ],
+  [
+   "Der Teamkalender im Fitnessstudio.",
+   "Der Tiem-kalender im [[f_ˈɪ_t_n_ə_s]]-studio."
+  ],
+  [
+   "Der Spamfilter im Onlineshop.",
+   "Der [[s_p_ˈɛ_m]]-filter im Onlain-shop."
+  ],
+  [
+   "Ein Timeout im Darknet.",
+   "Ein [[t_ˈaɪ_m_aʊ_t]] im [[d_ˈɑː_ɾ_k_n_ɛ_t]]."
+  ],
+  [
+   "In schwarzen Lettern.",
+   "In schwarzen Lettern."
+  ],
+  [
+   "Er schwang sich auf seinen Rappen.",
+   "Er schwang sich auf seinen Rappen."
+  ],
+  [
+   "Eventuell morgen.",
+   "Eventuell morgen."
+  ]
+ ]
+}

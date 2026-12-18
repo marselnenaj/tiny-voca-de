@@ -34,7 +34,7 @@ from dataclasses import dataclass
 import math
 import numpy as np
 
-from .text import PHONE_SET, PUNCTUATION, SP, UNK, VOICELESS, VOWEL_SET
+from .text import PARALINGUISTIC_SET, PHONE_SET, PUNCTUATION, SP, UNK, VOICELESS, VOWEL_SET
 from .text import frontend as _frontend_name
 
 ALIGNER_MODEL = "facebook/wav2vec2-lv-60-espeak-cv-ft"
@@ -153,7 +153,7 @@ def silence_mask(level_db, settings):
 
 def pause_carrier(symbols, group):
     """Index of the token that receives a pause inside a run of non-phone tokens."""
-    for wanted in (PAUSING, PUNCTUATION, (SP,)):
+    for wanted in (PARALINGUISTIC_SET, PAUSING, PUNCTUATION, (SP,)):
         for index in group:
             if symbols[index] in wanted:
                 return index
@@ -164,10 +164,33 @@ def assemble(symbols, spans, frames, silent, hop, sample_rate, settings):
     """Durations in acoustic frames for every token (sums to ``frames``).
 
     Acoustic frame i is centred on sample ``i * hop`` (the convention of the
-    stored mel/pitch features and of the synthesis frames).
+    stored mel/pitch features and of the synthesis frames). Paralinguistic
+    vocalization tokens (``<laugh>``, ``<sigh>``, etc.) receive the non-phoneme
+    audible span at their position (standalone, leading, interior, or trailing).
     """
     phones = [i for i, s in enumerate(symbols) if s in PHONE_SET or s == UNK]
+    paras = [i for i, s in enumerate(symbols) if s in PARALINGUISTIC_SET]
     count = len(phones)
+    if count == 0 and paras:
+        # Standalone paralinguistic clip (e.g. "<bos> <laugh> <eos>"):
+        # leading silence -> BOS, audible span divided across paras, trailing silence -> EOS.
+        audible = np.flatnonzero(~silent)
+        start = int(audible[0]) if audible.size else 0
+        end = int(audible[-1]) + 1 if audible.size else frames
+        if end - start < len(paras):
+            start, end = 0, frames
+        token = np.empty(frames, dtype=np.int64)
+        token[:start] = 0
+        token[end:] = len(symbols) - 1
+        span_len = end - start
+        for idx, p_idx in enumerate(paras):
+            a = start + (idx * span_len) // len(paras)
+            b = start + ((idx + 1) * span_len) // len(paras)
+            token[a:b] = p_idx
+        durations = np.bincount(token, minlength=len(symbols)).astype(np.int64)
+        if durations.sum() != frames or np.any(durations[paras] < 1):
+            raise ValueError("durations do not cover standalone paralinguistic clip")
+        return durations
     if count != len(spans) or count < 1:
         raise ValueError("phoneme count differs from alignment")
     stride = ALIGNER_STRIDE / ALIGNER_RATE
@@ -179,7 +202,8 @@ def assemble(symbols, spans, frames, silent, hop, sample_rate, settings):
         keep[k] = max(keep[k], keep[k - 1] + 1)
     if keep[-1] > frames - 1:
         raise ValueError("audio is too short for this phoneme sequence")
-    starts = np.minimum(np.searchsorted(seconds, emission + settings.onset_offset_seconds, side="left"), keep)
+    raw_starts = np.minimum(np.searchsorted(seconds, emission + settings.onset_offset_seconds, side="left"), keep)
+    starts = raw_starts.copy()
     starts[0] = 0
     for k in range(1, count):
         starts[k] = max(starts[k], keep[k - 1] + 1)
@@ -187,18 +211,67 @@ def assemble(symbols, spans, frames, silent, hop, sample_rate, settings):
     bounds = np.append(starts, frames)
     for k in range(count):
         token[bounds[k]:bounds[k + 1]] = phones[k]
-    # A pause runs from the first to the last silent frame between two protected
-    # frames. Whatever lies between them (a breath, a stop release) is not part
-    # of either phone's steady sound and stays with the pause.
-    quiet = np.flatnonzero(silent[:keep[0]])
-    if quiet.size:                                      # leading silence -> BOS
-        token[:quiet[-1] + 1] = 0
-    quiet = np.flatnonzero(silent[keep[-1] + 1:]) + keep[-1] + 1
-    if quiet.size:                                      # trailing silence -> EOS
-        token[quiet[0]:] = len(symbols) - 1
-    for k in range(count - 1):                          # interior pauses -> pause-capable token
+    # Leading region before first phone: silence -> BOS, plus optional leading paralinguistic token(s).
+    leading_paras = [p for p in paras if p < phones[0]]
+    if leading_paras:
+        audible = np.flatnonzero(~silent[:keep[0]])
+        first_aud = int(audible[0]) if audible.size else 0
+        # Give leading paralinguistic token(s) the span from first audible frame to phone 0's onset.
+        p_end = max(first_aud + len(leading_paras), int(raw_starts[0]))
+        p_end = min(p_end, int(keep[0]))
+        p_start = min(first_aud, p_end - len(leading_paras))
+        if p_start > 0:
+            token[:p_start] = 0
+        span_len = p_end - p_start
+        for idx, p_idx in enumerate(leading_paras):
+            a = p_start + (idx * span_len) // len(leading_paras)
+            b = p_start + ((idx + 1) * span_len) // len(leading_paras)
+            token[a:b] = p_idx
+    else:
+        quiet = np.flatnonzero(silent[:keep[0]])
+        if quiet.size:                                      # leading silence -> BOS
+            token[:quiet[-1] + 1] = 0
+    # Trailing region after last phone: optional trailing paralinguistic token(s), then trailing silence -> EOS.
+    trailing_paras = [p for p in paras if p > phones[-1]]
+    if trailing_paras:
+        audible = np.flatnonzero(~silent[keep[-1] + 1:]) + keep[-1] + 1
+        last_aud = int(audible[-1]) + 1 if audible.size else frames
+        # Estimate end of last phone from last emission + 60 ms.
+        last_phone_end = int(np.searchsorted(seconds, spans[-1][1] * stride + 0.06, side="left"))
+        p_start = max(int(keep[-1]) + 1, min(last_phone_end, last_aud - len(trailing_paras)))
+        p_end = max(last_aud, p_start + len(trailing_paras))
+        p_end = min(p_end, frames)
+        p_start = min(p_start, p_end - len(trailing_paras))
+        span_len = p_end - p_start
+        for idx, p_idx in enumerate(trailing_paras):
+            a = p_start + (idx * span_len) // len(trailing_paras)
+            b = p_start + ((idx + 1) * span_len) // len(trailing_paras)
+            token[a:b] = p_idx
+        if p_end < frames:
+            token[p_end:] = len(symbols) - 1
+    else:
+        quiet = np.flatnonzero(silent[keep[-1] + 1:]) + keep[-1] + 1
+        if quiet.size:                                      # trailing silence -> EOS
+            token[quiet[0]:] = len(symbols) - 1
+    # Interior pauses and interior paralinguistic tokens between consecutive phones.
+    for k in range(count - 1):
         left, right = phones[k], phones[k + 1]
         if right == left + 1:
+            continue
+        mid_paras = [p for p in paras if left < p < right]
+        if mid_paras:
+            # Give the gap between phone k's end and phone k+1's onset to the interior paralinguistic token(s).
+            gap_a = min(int(keep[k]) + 1, int(keep[k + 1]) - len(mid_paras))
+            gap_b = max(gap_a + len(mid_paras), min(int(raw_starts[k + 1]), int(keep[k + 1])))
+            # Trim phone k's tail past its emission + 60ms if there's plenty of room.
+            est_end = int(np.searchsorted(seconds, spans[k][1] * stride + 0.06, side="left"))
+            if est_end > gap_a and gap_b - est_end >= len(mid_paras):
+                gap_a = est_end
+            span_len = gap_b - gap_a
+            for idx, p_idx in enumerate(mid_paras):
+                a = gap_a + (idx * span_len) // len(mid_paras)
+                b = gap_a + ((idx + 1) * span_len) // len(mid_paras)
+                token[a:b] = p_idx
             continue
         quiet = np.flatnonzero(silent[keep[k] + 1:keep[k + 1]]) + keep[k] + 1
         if quiet.size < settings.min_pause_frames:
@@ -209,7 +282,7 @@ def assemble(symbols, spans, frames, silent, hop, sample_rate, settings):
     if np.any(np.diff(token) < 0):
         raise ValueError("alignment is not monotonic")
     durations = np.bincount(token, minlength=len(symbols)).astype(np.int64)
-    if durations.sum() != frames or np.any(durations[phones] < 1):
+    if durations.sum() != frames or np.any(durations[phones] < 1) or (paras and np.any(durations[paras] < 1)):
         raise ValueError("durations do not cover the acoustic frames")
     return durations
 
@@ -296,11 +369,23 @@ def align_utterance(recognizer, phonemized, wave, voiced, config, settings):
     if len(wave) != frames * config.hop or len(voiced) != frames:
         raise ValueError("waveform length must be frames * hop")
     labels = [recognizer.label(s) for s in symbols if s in PHONE_SET or s == UNK]
-    log_probs = recognizer.log_probs(wave, config.sample_rate)
-    spans = token_spans(log_probs, labels, recognizer.blank)
     level = frame_energy_db(wave, config.hop, settings.energy_window)
     silent, threshold = silence_mask(level, settings)
-    durations = assemble(symbols, spans, frames, silent, config.hop, config.sample_rate, settings)
-    qc = quality(symbols, durations, spans, log_probs, labels, np.asarray(voiced) > 0.5, level, config.hop, config.sample_rate)
+    if labels:
+        log_probs = recognizer.log_probs(wave, config.sample_rate)
+        spans = token_spans(log_probs, labels, recognizer.blank)
+        durations = assemble(symbols, spans, frames, silent, config.hop, config.sample_rate, settings)
+        qc = quality(symbols, durations, spans, log_probs, labels, np.asarray(voiced) > 0.5, level, config.hop, config.sample_rate)
+    else:
+        # Standalone paralinguistic clip with no phonemes.
+        durations = assemble(symbols, [], frames, silent, config.hop, config.sample_rate, settings)
+        qc = {
+            "token_probability_mean": 1.0, "weak_phone_fraction": 0.0, "max_phone_frames": 1,
+            "one_frame_phone_fraction": 0.0, "phones_per_second": 10.0,
+            "pause_frames": int(durations[0] + durations[-1]),
+            "leading_frames": int(durations[0]), "trailing_frames": int(durations[-1]),
+            "vowel_voiced": None, "voiceless_voiced": None, "pause_voiced": None,
+            "pause_level_db": None, "speech_level_db": round(float(np.percentile(level, 95)), 1),
+        }
     qc["silence_threshold_db"] = round(threshold, 1)
     return durations.tolist(), qc

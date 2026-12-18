@@ -90,7 +90,10 @@ def main():
             row = {"sentence": number, "voice": name, "tokens": len(phones), "seconds": round(len(reference) / c.sample_rate, 2)}
             audio = {}
             for label, graph in graphs.items():
-                audio[label], durations = graph.run(None, feed)
+                gfeed = dict(feed)
+                if any(i.name == "style" for i in graph.get_inputs()):
+                    gfeed["style"] = np.array([0], dtype=np.int64)
+                audio[label], durations = graph.run(None, gfeed)
                 same = bool((durations == details["durations"].numpy()).all()) and audio[label].shape[1] == len(reference)
                 row[f"{label}_same_durations"] = same
                 if not same:

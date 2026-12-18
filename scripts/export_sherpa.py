@@ -129,8 +129,9 @@ class Front(torch.nn.Module):
     """The conversion as a graph. Everything is vectorised; the left-to-right joining uses the parity of each run of
     joinable neighbours (in a run a b c d, a+b and c+d join)."""
 
-    def __init__(self, single, pair, level):
+    def __init__(self, single, pair, level, include_style=False):
         super().__init__()
+        self.include_style = include_style
         k = len(single)
         self.k = k
         self.register_buffer("single", torch.tensor(single))
@@ -183,6 +184,8 @@ class Front(torch.nn.Module):
         stress = torch.cat([one * 0, st, one * 0])[None]
         speed = (1.0 / scales[1:2]).clamp(0.25, 4.0)
         voice = sid + 0 * input_lengths                            # keeps input_lengths an input of the graph
+        if self.include_style:
+            return tokens, stress, voice, speed, torch.zeros_like(speed), torch.ones_like(speed), torch.zeros_like(voice)
         return tokens, stress, voice, speed, torch.zeros_like(speed), torch.ones_like(speed)
 
 
@@ -192,22 +195,28 @@ def build(release, out_dir):
     with open(out_dir / "tokens.txt", "w", encoding="utf-8") as f:
         for i, char in enumerate(chars):
             f.write(f" {i}\n" if char == SPACE else f"{char} {i}\n")
-    front = Front(single, pair, level).eval()
+    model = onnx.load(str(release))
+    has_style = any(i.name == "style" for i in model.graph.input)
+    front = Front(single, pair, level, include_style=has_style).eval()
     example = (torch.tensor([[1, 0] + [5 + i % 40 for i in range(20)] + [2]]), torch.tensor([23]),
                torch.tensor([0.667, 1.0, 0.8]), torch.tensor([0]))
     path = out_dir / "front.onnx"
+    out_names = ["f_tokens", "f_stress", "f_voice", "f_speed", "f_pitch_shift", "f_pitch_range"]
+    io_map = [("f_tokens", "tokens"), ("f_stress", "stress"), ("f_voice", "voice"), ("f_speed", "speed"),
+              ("f_pitch_shift", "pitch_shift"), ("f_pitch_range", "pitch_range")]
+    if has_style:
+        out_names.append("f_style")
+        io_map.append(("f_style", "style"))
     torch.onnx.export(front, example, str(path), input_names=["input", "input_lengths", "scales", "sid"],
-                      output_names=["f_tokens", "f_stress", "f_voice", "f_speed", "f_pitch_shift", "f_pitch_range"],
+                      output_names=out_names,
                       dynamic_axes={"input": {1: "codepoints"}}, opset_version=OPSET, dynamo=False)
     front_model = onnx.load(str(path))
     path.unlink()
-    model = onnx.load(str(release))
     model = onnx.compose.add_prefix(model, "m_", rename_inputs=False, rename_outputs=False)
     front_model.ir_version = model.ir_version
     merged = onnx.compose.merge_models(
         front_model, model,
-        io_map=[("f_tokens", "tokens"), ("f_stress", "stress"), ("f_voice", "voice"), ("f_speed", "speed"),
-                ("f_pitch_shift", "pitch_shift"), ("f_pitch_range", "pitch_range")],
+        io_map=io_map,
         outputs=["audio"])
     assert [i.name for i in merged.graph.input] == ["input", "input_lengths", "scales", "sid"], merged.graph.input
     del merged.metadata_props[:]

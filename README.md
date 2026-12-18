@@ -1,27 +1,26 @@
 # tiny-voca-de
 
-**A German text-to-speech model that fits in 20 MB and speaks 270 times faster than real time on a CPU.**
+**A German text-to-speech model in 19.7 MB that speaks 260× faster than real time on a CPU — with 10 emotions, streaming barge-in, and zero neural vocoder.**
 
-Two voices, 4.5 million parameters, no GPU and no cloud. It was trained on conversation, so it sounds like
-someone talking to you and not like an audiobook.
+Two voices (`DE-F`, `DE-M`), 4.5 million parameters, no GPU and no cloud. Trained from scratch on clean studio conversation with continuous Praat pitch tracking so it sounds warm and natural — without Vocos and without metallic coloration.
 
-Ein deutsches Text-to-Speech-Modell in 20 MB, auf der CPU 270-mal schneller als Echtzeit, ohne Grafikkarte und ohne
-Cloud. Es klingt, als würde jemand mit dir reden.
+Ein deutsches Text-to-Speech-Modell in 19,7 MB, auf der CPU 260-mal schneller als Echtzeit, komplett ohne Grafikkarte, ohne Cloud und ohne Zusatz-Vocoder — mit 10 Emotionen, Streaming + Barge-in und sauberem Denglisch.
 
-[![Piper vs tiny-voca-de: the same sentences, none of them in training](docs/img/demo.png)](https://github.com/marselnenaj/tiny-voca-de/releases/download/v0.1.0/demo-piper-vs-tiny-voca-de.mp4)
+[![tiny-voca-de v0.1 vs v0.2: 19.7 MB Plain ONNX, 0 Vocos, 10 emotions](docs/img/demo.png)](https://github.com/marselnenaj/tiny-voca-de/releases/download/v0.2.0/tiny-voca-de-v01-vs-v02.mp4)
 
-Listen: [comparison video](https://github.com/marselnenaj/tiny-voca-de/releases/download/v0.1.0/demo-piper-vs-tiny-voca-de.mp4)
-(Piper medium first, then tiny-voca-de) ·
-[`DE-F` sample](https://github.com/marselnenaj/tiny-voca-de/releases/download/v0.1.0/sample-DE-F.wav) ·
-[`DE-M` sample](https://github.com/marselnenaj/tiny-voca-de/releases/download/v0.1.0/sample-DE-M.wav)
+Listen: [v0.1 vs v0.2 comparison & emotion dialog video](https://github.com/marselnenaj/tiny-voca-de/releases/download/v0.2.0/tiny-voca-de-v01-vs-v02.mp4) ·
+[`DE-F` sample](https://github.com/marselnenaj/tiny-voca-de/releases/download/v0.2.0/sample-DE-F.wav) ·
+[`DE-M` sample](https://github.com/marselnenaj/tiny-voca-de/releases/download/v0.2.0/sample-DE-M.wav)
 
-| | tiny-voca-de | Piper medium |
+| | tiny-voca-de v0.2 | Piper medium |
 |---|---|---|
-| Size | **20 MB for both voices** | 63 MB per voice |
-| Text to audio, 4 CPU threads | **270x real time** | 58x |
-| Text to audio, 1 CPU core | **124x real time** | 20x |
-| Parameters | **4.5 million** | about 16 million (from its file size) |
-| Word errors (Whisper, unseen sentences) | **5.4 %** | 8.5 to 10.8 % |
+| Size | **19.7 MB for both voices + 10 emotions** | 63 MB per voice |
+| Text to audio, 4 CPU threads | **260× real time** (`14 ms/sentence`) | 58× |
+| Text to audio, 1 CPU core | **119× real time** | 20× |
+| Streaming TTFA + mid-sentence barge-in | **17.3 ms** (`20 ms` frames, `10 ms` fade-out) | — |
+| Parameters | **4.5 million** (0 Vocos) | ~16 million |
+| Word errors (Whisper small, unseen sentences) | **5.7–6.8 %** | 8.5–10.8 % |
+| EU AI Act Art. 50(2) watermark | **28/28** raw & after 64k MP3 (`0` FP) | — |
 
 ## Quick start
 
@@ -29,15 +28,32 @@ Listen: [comparison video](https://github.com/marselnenaj/tiny-voca-de/releases/
 git clone https://github.com/marselnenaj/tiny-voca-de.git
 cd tiny-voca-de
 pip install -e .
-gh release download v0.1.1 --dir weights --pattern 'tiny-voca-de.*'   # or get the files from the Releases page
+gh release download v0.2.0 --dir weights --pattern 'tiny-voca-de.*'   # or get the files from the Releases page
 
 tiny-voca-speak --checkpoint weights/tiny-voca-de.pt --voice DE-F \
-  --text "Alles klar, ich mache die Schrift etwas größer. Gefällt dir das so?" --output hallo.wav
+  --text "Das Update kommt nach dem Meeting um 14:30 Uhr, und das Feedback zum neuen Design war echt nice!" --output hallo.wav
+
+# Expressive styles & curated vocalizations (zero extra compute cost):
+tiny-voca-speak --checkpoint weights/tiny-voca-de.pt --voice DE-F --style excited \
+  --text "Oh wow, schau dir das an! Wir haben es tatsächlich geschafft!" --output excited.wav
+tiny-voca-speak --checkpoint weights/tiny-voca-de.pt --voice DE-F \
+  --text "[warm] [puh] Endlich geschafft, alles läuft wieder stabil!" --output warm.wav
 ```
 
-You can paste text of any length; it is read sentence by sentence. Numbers, dates, times, units and common
-abbreviations are spelled out first, so "Am 3. Mai um 18:30 Uhr" becomes "Am dritten Mai um achtzehn Uhr
-dreißig".
+You can paste text of any length; it is read sentence by sentence. Numbers, dates, times, units, English loanwords
+(*Update, Meeting, Feedback, Design, Megabyte, offline, clever*), and tech initialisms (*CPU, GPU, API, TTS, KI, ONNX*)
+are normalized cleanly before phonemization.
+
+### Emotions & vocalizations (v0.2.0)
+
+v0.2.0 adds **10 conversational styles** (`warm`, `happy`, `excited`, `amused`, `empathetic`, `sad`, `surprised`, `thinking`, `serious`, `annoyed`, plus `neutral`) and **3 curated human vocalizations** (`<laugh>` / `[lacht]`, `<relief>` / `[puh]`, `<uhm>` / `[ähm]`) directly inside the same 4.5M-parameter network at **zero extra latency**. Pass `--style <name>` or put inline tags like `[begeistert]`, `[traurig]`, `[genervt]`, `[lacht]`, `[puh]`, `[ähm]` in the text.
+
+### What changed in v0.2.0 (why no Vocos is needed anymore)
+
+- **Trained from scratch on clean studio speech:** 24,000 balanced pure studio clips (`DE-F` & `DE-M`, 23.5 h, zero reverb/audiobook leftovers) trained from step 0 with the full two-phase GAN schedule (`0 → 120k @ 0.7`, `120k → 180k @ 6.0`) so the tiny source-filter vocoder properly learns natural glottal phase dispersion (`cep_anti`) instead of buzzing metallically.
+- **Continuous Praat F0/voicing:** Replaced 0.2-semitone quantized pYIN with continuous float32 Praat pitch tracking (`praat-parselmouth`), eliminating pitch staircases and raising validation voicing accuracy to `96.7 %`.
+- **Clean expressive fine-tune (0 % self-distill):** 25,000 steps (`180k → 205k`) mixing 77 % clean neutral base with 23 % real Qwen3-TTS emotional studio clips — keeping neutral studio-clean while adding 10 emotions and 3 natural vocalizations.
+- **Streaming & instant barge-in:** Low-latency `20 ms` frame streaming with click-free `10 ms` raised-cosine fade-out on mid-sentence interruption (`tiny_voca.infer.speak_stream(..., cancel=event)`, `examples/barge_in_demo.py`).
 
 ## How it compares
 
@@ -147,6 +163,51 @@ from tiny_voca.infer import load_model, speak_text
 model = load_model("weights/tiny-voca-de.pt")
 audio, spoken = speak_text(model, "Moment, ich schau kurz nach.", "DE-M")   # 24 kHz float tensor
 ```
+
+### Streaming & mid-sentence barge-in for voice agents
+
+In a live voice agent, text arrives clause by clause from an LLM and the user can interrupt mid-sentence (barge-in via Silero VAD). `tiny_voca.infer.speak_stream` yields `20 ms` PCM frames (`~17 ms` time-to-first-audio on CPU) and cancels cleanly mid-utterance with a click-free `10 ms` raised-cosine fade-out:
+
+```python
+import threading
+from tiny_voca.infer import load_model, speak_stream
+
+model = load_model("weights/tiny-voca-de.pt")
+cancel = threading.Event()  # set by your VAD thread when the user starts speaking
+
+for chunk in speak_stream(model, llm_clauses, "DE-F", chunk_ms=20, fade_out_ms=10, cancel=cancel):
+    play(chunk.audio)
+    if chunk.interrupted:
+        break
+```
+
+See [`examples/barge_in_demo.py`](examples/barge_in_demo.py) for a runnable demo. Clause-level token streaming on stdin/stdout is also available via `tiny_voca.stream`:
+
+```bash
+some-llm | python -m tiny_voca.stream --checkpoint weights/tiny-voca-de.pt | aplay -q -f S16_LE -r 24000 -c 1
+```
+
+`--whole-sentences` keeps the first clause in its sentence, `--vocos` adds the post-filter below.
+
+### Home Assistant (Wyoming)
+
+`tiny-voca-wyoming` serves the ONNX model over the [Wyoming protocol](https://github.com/OHF-Voice/wyoming), so
+Home Assistant's Wyoming integration can use tiny-voca-de as a local voice. It runs on ONNX Runtime and does not use
+PyTorch at run time.
+
+```bash
+pip install -e '.[wyoming]'
+tiny-voca-wyoming --model weights/tiny-voca-de.onnx --uri tcp://0.0.0.0:10200
+```
+
+In Home Assistant: Settings, Devices & services, Add integration, Wyoming Protocol, then the address of the machine
+and port 10200. Both voices, `DE-F` and `DE-M`, appear as voices of the text-to-speech entity. When the assistant's
+language model streams its answer, the server speaks the first clause and then every sentence as soon as it is
+complete, as `speak_stream` does. `--voice` sets the default voice, `--speed` the rate, `--whole-sentences` keeps
+the first clause in its sentence. The AI-generated mark is part of the ONNX graph, so every answer carries it.
+
+The package still depends on PyTorch for training. On a small device, install only what the server needs:
+`pip install --no-deps -e . && pip install wyoming onnxruntime numpy espeakng-loader`.
 
 ### ONNX
 

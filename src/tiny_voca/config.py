@@ -3,7 +3,7 @@ from dataclasses import asdict, dataclass
 import hashlib
 import json
 
-from .text import SYMBOLS as _SYMBOLS
+from .text import BASE_SYMBOLS as _BASE_SYMBOLS, SYMBOLS as _SYMBOLS
 
 CHECKPOINT_FORMAT = 4  # 2-3: byte tokens + learned aligner (rejected explicitly).
 ANNOTATION_VERSION = 3
@@ -23,8 +23,9 @@ class Config:
     f0_min: float = 50.0
     f0_max: float = 600.0
     speakers: tuple[str, ...] = ("F2", "M2")
+    styles: tuple[str, ...] = ()
     # Phoneme tokens from tiny_voca.text.SYMBOLS (front-end version 3).
-    vocab_size: int = len(_SYMBOLS)  # 76 for English; the German inventory size under TINY_VOCA_FRONTEND=de
+    vocab_size: int = len(_BASE_SYMBOLS)  # 76 for English; 62 (rev 1-2) or 76 (rev 3 expressive) for German
     # Text encoder and frame-level transformer.
     channels: int = 192
     heads: int = 4
@@ -54,13 +55,16 @@ class Config:
     pitch_reference_hz: float = 200.0
 
     def __post_init__(self):
-        from .text import SYMBOLS
-        if self.vocab_size != len(SYMBOLS):
-            raise ValueError(f"vocab_size must equal the phoneme inventory size {len(SYMBOLS)}")
+        from .text import BASE_SYMBOLS, SYMBOLS
+        allowed_vocab = {len(BASE_SYMBOLS), len(SYMBOLS)}
+        if self.vocab_size not in allowed_vocab:
+            raise ValueError(f"vocab_size must equal the phoneme inventory size {sorted(allowed_vocab)}")
         if self.channels % self.heads or (self.channels // self.heads) % 2:
             raise ValueError("channels must be divisible by heads with an even head width")
         if not self.speakers or len(set(self.speakers)) != len(self.speakers):
             raise ValueError("speaker names must be unique and nonempty")
+        if self.styles and len(set(self.styles)) != len(self.styles):
+            raise ValueError("style names must be unique")
         for fft, hop in ((self.synth_fft, self.synth_hop), (self.noise_fft, self.noise_hop)):
             if fft != 4 * hop or self.hop % hop:
                 raise ValueError("synthesis windows need 4x overlap and a hop dividing the acoustic hop")
@@ -72,11 +76,17 @@ class Config:
             raise ValueError("invalid normalization scale or harmonic limit")
 
     def to_dict(self):
-        return asdict(self)
+        data = asdict(self)
+        if not self.styles:
+            data.pop("styles", None)
+        return data
 
     @classmethod
     def from_dict(cls, value):
-        return cls(**{**value, "speakers": tuple(value["speakers"])})
+        data = {**value, "speakers": tuple(value["speakers"])}
+        if "styles" in data and data["styles"] is not None:
+            data["styles"] = tuple(data["styles"])
+        return cls(**data)
 
     @property
     def fingerprint(self):

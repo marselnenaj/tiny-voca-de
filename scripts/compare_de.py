@@ -40,16 +40,24 @@ def session(path, threads):
 
 
 def tiny_voices(model, threads):
-    from tiny_voca.text import phonemize
+    from tiny_voca.text import phonemize, frontend, frontend_fingerprint, DE_REVISIONS, set_de_revision
     from tiny_voca.infer import sentences, finished
     meta = json.loads(Path(model).with_suffix(".json").read_text(encoding="utf-8"))
+    if frontend() == "de" and meta.get("frontend") and meta["frontend"] != frontend_fingerprint():
+        for rev in DE_REVISIONS:
+            set_de_revision(rev)
+            if frontend_fingerprint() == meta["frontend"]:
+                break
     run = session(model, threads)
+    has_style = any(i.name == "style" for i in run.get_inputs())
     one = lambda value: np.array([value], np.float32)
 
     def voice(index):
         def model_call(phones):
             feed = {"tokens": np.array([phones.ids], np.int64), "stress": np.array([phones.stress], np.int64),
                     "voice": np.array([index], np.int64), "speed": one(1), "pitch_shift": one(0), "pitch_range": one(1)}
+            if has_style:
+                feed["style"] = np.array([0], np.int64)
             return run.run(["audio"], feed)[0][0]
 
         def speak(text):

@@ -22,7 +22,7 @@ import torch
 from torch import nn
 from torch.nn import functional as F
 from .config import Config
-from .text import PHONE_IDS, SYMBOL_TO_ID, VOWELS
+from .text import PARALINGUISTIC_IDS, PHONE_IDS, SYMBOL_TO_ID, VOWELS
 from . import watermark
 
 
@@ -209,8 +209,9 @@ class SourceFilter(nn.Module):
         # then the same whether it stands alone or is padded inside a batch.
         return filtered(F.pad(source, (0, fft // 2)), response, fft, hop, window, extra)[:, :source.shape[-1]]
 
-    def forward(self, hidden, f0, lengths, noise=None, phase=None, mark=False):
-        """``mark``: add the AI-generated mark of ``watermark`` to the noise branch (inference only)."""
+    def forward(self, hidden, f0, lengths, noise=None, phase=None, mark=False, whisper=None):
+        """``mark``: add the AI-generated mark of ``watermark`` to the noise branch (inference only).
+        ``whisper``: optional [B] mask replacing periodic glottal pulses with high-passed turbulent airflow."""
         c = self.config
         frames = hidden.shape[1]
         samples = frames * c.hop
@@ -239,10 +240,16 @@ class SourceFilter(nn.Module):
             pulses = pulse_train(f0, c.sample_rate, c.hop, c.harmonic_limit, phase) * audible
             if noise is None:
                 noise = torch.randn(hidden.shape[0], samples, device=hidden.device)
+            if whisper is not None:
+                # True acoustic whispering: replace periodic glottal pulses with gently high-passed turbulent
+                # airflow through the exact predicted vocal-tract formant filter (zero vocal-cord buzz).
+                breath = torch.cat((noise[:, :1], noise[:, 1:] - 0.65 * noise[:, :-1]), dim=-1) * 0.65 * audible
+                w_mask = whisper.to(pulses.dtype)[:, None]
+                pulses = pulses * (1.0 - w_mask) + breath * w_mask
             extra = None
             if mark:
                 table = watermark.pattern_spectrum(c.noise_fft, c.noise_hop, self.noise_window)
-                extra = watermark.mark_spectrum(noise_response, harmonic_response, table)
+                extra = watermark.mark_spectrum(noise_response, harmonic_response, table, lengths * c.hop)
             wave = (self._shape(pulses, harmonic_response, c.synth_fft, c.synth_hop, self.synth_window)
                     + self._shape(noise * audible, noise_response, c.noise_fft, c.noise_hop, self.noise_window, extra))
             return wave * audible
@@ -255,12 +262,18 @@ class TinyVoca(nn.Module):
         self.tokens = nn.Embedding(c.vocab_size, c.channels, padding_idx=0)
         self.stress = nn.Embedding(3, c.channels)
         self.voices = nn.Embedding(len(c.speakers), c.channels)
+        if c.styles:
+            self.styles = nn.Embedding(len(c.styles), c.channels)
+            nn.init.zeros_(self.styles.weight)
         self.encoder = Stack(c, c.encoder_layers)
         # Outputs per token: log(1 + frames) and, for pause-capable tokens, a
         # "has frames at all" logit. A pause is absent more often than present, so
         # one regression would average both cases into a pause that is too short.
         self.duration = Predictor(c, 2)
         self.frame_voices = nn.Embedding(len(c.speakers), c.channels)
+        if c.styles:
+            self.frame_styles = nn.Embedding(len(c.styles), c.channels)
+            nn.init.zeros_(self.frame_styles.weight)
         self.frame_position = nn.Linear(3, c.channels)
         self.prosody_stack = Stack(c, c.prosody_layers)
         # Outputs: continuous log(F0/reference), voiced logit, normalized log RMS energy.
@@ -269,22 +282,30 @@ class TinyVoca(nn.Module):
         self.acoustic_stack = Stack(c, c.acoustic_layers)
         self.vocoder = SourceFilter(c)
         phones = torch.zeros(c.vocab_size, dtype=torch.bool)
-        phones[sorted(PHONE_IDS)] = True
+        phones[[i for i in sorted(PHONE_IDS) if i < c.vocab_size]] = True
         self.register_buffer("phone_tokens", phones, persistent=False)
+        paras = torch.zeros(c.vocab_size, dtype=torch.bool)
+        paras[[i for i in sorted(PARALINGUISTIC_IDS) if i < c.vocab_size]] = True
+        self.register_buffer("paralinguistic_tokens", paras, persistent=False)
         vowels = torch.zeros(c.vocab_size, dtype=torch.bool)
-        vowels[[SYMBOL_TO_ID[v] for v in VOWELS]] = True
+        vowels[[SYMBOL_TO_ID[v] for v in VOWELS if SYMBOL_TO_ID[v] < c.vocab_size]] = True
         self.register_buffer("vowel_tokens", vowels, persistent=False)
 
-    def encode(self, tokens, stress, lengths, speakers):
+    def encode(self, tokens, stress, lengths, speakers, styles=None):
         if tokens.ndim != 2 or stress.shape != tokens.shape or lengths.shape != (tokens.shape[0],) or speakers.shape != lengths.shape:
             raise ValueError("expected tokens[B,N], stress[B,N], lengths[B], speakers[B]")
         if tokens.shape[1] > self.config.max_tokens or bool((lengths < 1).any()) or bool((lengths > tokens.shape[1]).any()):
             raise ValueError("invalid token length")
         mask = length_mask(lengths, tokens.shape[1])
-        x = (self.tokens(tokens) + self.stress(stress) + self.voices(speakers)[:, None]) * mask[..., None]
+        x = self.tokens(tokens) + self.stress(stress) + self.voices(speakers)[:, None]
+        if self.config.styles:
+            if styles is None:
+                styles = torch.zeros_like(speakers)
+            x = x + self.styles(styles)[:, None]
+        x = x * mask[..., None]
         return self.encoder(x, mask), mask
 
-    def expand(self, hidden, durations, token_mask, speakers):
+    def expand(self, hidden, durations, token_mask, speakers, styles=None):
         """Repeat token states by integer durations (zero is allowed for pause
         tokens) and add each frame's position inside its token."""
         if durations.shape != token_mask.shape or bool((durations < 0).any()) or bool((durations[~token_mask] != 0).any()):
@@ -305,6 +326,10 @@ class TinyVoca(nn.Module):
         mask = frame < lengths[:, None]
         expanded = hidden.gather(1, index[..., None].expand(-1, -1, hidden.shape[-1]))
         expanded = expanded + self.frame_position(features) + self.frame_voices(speakers)[:, None]
+        if self.config.styles:
+            if styles is None:
+                styles = torch.zeros_like(speakers)
+            expanded = expanded + self.frame_styles(styles)[:, None]
         return expanded * mask[..., None], mask, lengths
 
     def predict_prosody(self, frames, frame_mask):
@@ -330,7 +355,7 @@ class TinyVoca(nn.Module):
         # Every phoneme is audible for at least one frame. A pause-capable token
         # (edge, punctuation, word boundary) lasts its predicted length when the
         # presence logit says there is a pause, and vanishes otherwise.
-        present = self.phone_tokens[tokens] | (output[..., 1] > 0)
+        present = self.phone_tokens[tokens] | self.paralinguistic_tokens[tokens] | (output[..., 1] > 0)
         return torch.where(present, frames, torch.zeros_like(frames)) * mask
 
     @staticmethod
@@ -358,26 +383,36 @@ class TinyVoca(nn.Module):
 
     @torch.inference_mode()
     def synthesize(self, tokens, stress, lengths, speakers, speed=1.0, pitch_shift=0.0, seed=0, pitch_range=1.0, pitch_jitter=0.0,
-                   voiced_vowels=True, mark=False):
+                   voiced_vowels=True, mark=False, styles=None, direct_vocos=None):
         """Free-running synthesis: predicted durations, pitch, voicing and energy."""
         if not math.isfinite(speed) or not 0.25 <= speed <= 4 or not math.isfinite(pitch_shift) or not 0 <= pitch_range <= 3:
             raise ValueError("speed must be between 0.25 and 4, pitch_shift finite and pitch_range between 0 and 3")
-        hidden, mask = self.encode(tokens, stress, lengths, speakers)
+        hidden, mask = self.encode(tokens, stress, lengths, speakers, styles=styles)
         durations = self.predict_durations(hidden, mask, tokens, speed)
-        frames, frame_mask, frame_lengths = self.expand(hidden, durations, mask, speakers)
+        frames, frame_mask, frame_lengths = self.expand(hidden, durations, mask, speakers, styles=styles)
         prosody_hidden, prosody = self.predict_prosody(frames, frame_mask)
         if voiced_vowels:
             # The pitch tracker missed creaky vowels in the recordings, and the
             # voicing predictor learned to drop whole vowels (heard as a whispered
-            # word). A vowel is voiced by definition, so its frames are kept voiced.
+            # word). A vowel is voiced by definition, so its frames are kept voiced
+            # — except in explicit whisper style where unvoiced vowels are intended.
             ends = durations.cumsum(1)
             frame = torch.arange(frames.shape[1], device=tokens.device)[None].expand(len(lengths), -1).contiguous()
             owner = torch.searchsorted(ends, frame, right=True).clamp(max=tokens.shape[1] - 1)
             vowel = self.vowel_tokens[tokens].gather(1, owner) & frame_mask
+            if self.config.styles and styles is not None and "whisper" in self.config.styles:
+                whisper_id = self.config.styles.index("whisper")
+                vowel = vowel & (styles != whisper_id)[:, None]
             prosody = torch.cat((prosody[..., :1], torch.where(vowel, prosody[..., 1].clamp_min(2.0), prosody[..., 1])[..., None],
                                  prosody[..., 2:]), dim=-1)
         prosody = self.widen_pitch(prosody, frame_mask, pitch_range)
-        acoustic = self.decode(prosody_hidden, self.hard_prosody(prosody), frame_mask)
+        cond = self.hard_prosody(prosody)
+        acoustic = self.decode(prosody_hidden, cond, frame_mask)
+        if direct_vocos is not None:
+            cond_shifted = torch.cat(((cond[..., :1] + pitch_shift).clamp(-2.0, 1.5), cond[..., 1:]), dim=-1)
+            feats = torch.cat((acoustic, cond_shifted), dim=-1).transpose(1, 2).float()
+            wave = direct_vocos(feats.to(next(direct_vocos.parameters()).device)).to(hidden.device)
+            return wave, frame_lengths * self.config.hop, {"durations": durations, "prosody": prosody, "frame_mask": frame_mask}
         # One noise stream per row, drawn at the row's own length, so batching or
         # padding never changes a row's audio.
         noise = nn.utils.rnn.pad_sequence([torch.randn(int(n) * self.config.hop, generator=torch.Generator().manual_seed(seed + row))
@@ -385,5 +420,8 @@ class TinyVoca(nn.Module):
         pitch = prosody[..., 0] + pitch_shift
         if pitch_jitter > 0:
             pitch = pitch + self.pitch_wobble(pitch.shape, pitch_jitter, seed, pitch.device)
-        wave = self.vocoder(acoustic, self.frequency(pitch), frame_lengths, noise=noise.to(hidden.device), mark=mark)
+        whisper_mask = None
+        if self.config.styles and styles is not None and "whisper" in self.config.styles:
+            whisper_mask = styles == self.config.styles.index("whisper")
+        wave = self.vocoder(acoustic, self.frequency(pitch), frame_lengths, noise=noise.to(hidden.device), mark=mark, whisper=whisper_mask)
         return wave, frame_lengths * self.config.hop, {"durations": durations, "prosody": prosody, "frame_mask": frame_mask}
