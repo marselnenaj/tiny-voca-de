@@ -43,6 +43,12 @@ class RespellTests(unittest.TestCase):
         self.assertEqual(R.denglisch("gestreamt"), "[[ɡ_ə_s_t_ɾ_ˈiː_m_t]]")
         self.assertEqual(R.denglisch("Online-Meeting"), "Onlain-Mieting")
 
+    def test_past_tense_of_phoneme_stems_with_t_or_d(self):
+        self.assertEqual(R.denglisch("Wir skaten gern."), "Wir [[s_k_ˈeː_t_ə_n]] gern.")
+        self.assertEqual(R.denglisch("Wir skateten gestern."), "Wir [[s_k_ˈeː_t_ə_t_ə_n]] gestern.")
+        self.assertEqual(R.denglisch("Er skatete."), "Er [[s_k_ˈeː_t_ə_t_ə]].")
+        self.assertEqual(R.denglisch("Wir upgradeten gestern."), "Wir [[ˈa_p_ɡ_ɾ_eː_d_ə_t_ə_n]] gestern.")
+
     def test_sounds(self):
         self.assertEqual(R.sounds("Hmmm, hahaha und Pffff."), "[[h_m]], Ha-Ha-Ha und [[p_f]].")
         self.assertEqual(R.sounds("Ohm und Humm"), "Ohm und Humm")
