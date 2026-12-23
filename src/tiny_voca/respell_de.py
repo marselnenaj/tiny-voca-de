@@ -21,7 +21,7 @@ import json
 from pathlib import Path
 import re
 
-VERSION = 4
+VERSION = 5
 
 # --- 1. compounds ---------------------------------------------------------------------------------------------
 
@@ -148,7 +148,7 @@ _ENDINGS = ("", "s", "e", "en", "n", "t", "d", "et", "st", "est", "te", "ten", "
 # give): ge- and the endings as phonemes too. These words do not go to eSpeak; the front end puts the phonemes in
 # as they are (eSpeak's own output format: units joined by "_", stress marks before the vowel).
 _ENDING_PHONEMES = {"": "", "s": "s", "e": "ə", "en": "ə_n", "n": "n", "t": "t", "d": "t", "et": "ə_t", "st": "s_t",
-                    "est": "ə_s_t", "te": "t_ə", "ten": "t_ə_n", "er": "ɜ", "ers": "ɜ_s", "ern": "ɜ_n", "in": "ə_r_ɪ_n",
+                    "est": "ə_s_t", "te": "t_ə", "ten": "t_ə_n", "ete": "ə_t_ə", "eten": "ə_t_ə_n", "er": "ɜ", "ers": "ɜ_s", "ern": "ɜ_n", "in": "ə_r_ɪ_n",
                     "innen": "ə_r_ɪ_n_ə_n", "ing": "ɪ_ŋ", "ings": "ɪ_ŋ_s", "es": "ə_s", "em": "ə_m",
                     "tes": "t_ə_s", "tem": "t_ə_m", "ter": "t_ɜ", "erin": "ə_r_ɪ_n", "erinnen": "ə_r_ɪ_n_ə_n"}
 _PARTICIPLE_ONLY = ("tes", "tem", "ter")    # "gelaunchtes Feature": only after ge-, "Starter" stays as it is

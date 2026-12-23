@@ -23,7 +23,7 @@ class ExpressiveGermanTests(unittest.TestCase):
         fp2 = run_de("import json; from tiny_voca.text import frontend_fingerprint; print(json.dumps(frontend_fingerprint()))", 2)
         fp3 = run_de("import json; from tiny_voca.text import frontend_fingerprint; print(json.dumps(frontend_fingerprint()))", 3)
         self.assertEqual(fp1, "4f2ca0fb06a17287511e06ba580ffd844655a234f518f9c3503ea49abdb15708")
-        self.assertEqual(fp2, "2b5f26ed20912bde4134f5c9554d172e19bbb3cb5ace571a9d5dac87737b823b")
+        self.assertEqual(fp2, "df77724a0e39df2b5bb7221a3251a2b884193832413148285e1f3355ee45c29d")
         self.assertNotEqual(fp3, fp2)
 
     def test_style_and_paralinguistic_parsing(self):
